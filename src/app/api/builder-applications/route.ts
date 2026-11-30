@@ -180,7 +180,7 @@ export async function POST(req: Request) {
     }
 
     // 5. Asynchronous fire-and-forget notification email to Admin (non-blocking)
-    const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL || "madipadiganavtej@gmail.com";
+    const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL || "buildmateadmin@gmail.com";
     sendEmailFireAndForget(
       adminEmail,
       `New Builder Application: ${name}`,

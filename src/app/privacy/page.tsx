@@ -78,6 +78,16 @@ export default function PrivacyPage() {
                 We do not sell user data to data brokers or third parties. We utilize transactional infrastructure solely for operational fulfillment: secure cloud storage (AWS S3 / Cloudflare R2), rate limiting (Upstash Redis), and transactional emails (Resend).
               </p>
             </section>
+
+            <section>
+              <h2 className="font-heading font-black text-xl text-black mb-2">5. Privacy Inquiries &amp; Data Rights</h2>
+              <p>
+                To exercise your data privacy rights, request account information, or address questions regarding our data practices, reach out to our team at{" "}
+                <a href="mailto:buildmateadmin@gmail.com" className="text-black font-black underline">
+                  buildmateadmin@gmail.com
+                </a>.
+              </p>
+            </section>
           </div>
 
           <div className="pt-6 border-t-2 border-black/10 flex justify-between items-center text-xs font-bold text-black/60">
