@@ -97,8 +97,8 @@ export default function CancellationRefundPage() {
               <h2 className="font-heading font-black text-xl text-black mb-2">5. How to Request a Refund or Cancellation</h2>
               <p>
                 To initiate a cancellation or refund inquiry, you may open a dispute ticket directly within your project workspace or contact our support team at{" "}
-                <a href="mailto:support@buildmate.dev" className="text-black font-black underline">
-                  support@buildmate.dev
+                <a href="mailto:buildmateadmin@gmail.com" className="text-black font-black underline">
+                  buildmateadmin@gmail.com
                 </a>{" "}
                 with your Project Code and transaction details.
               </p>

@@ -18,6 +18,16 @@ export function Footer() {
             <p className="text-sm leading-relaxed text-[#b7c6c2]/80">
               The high-trust software development platform. Milestone-based delivery, verified code releases, and strict scope locking for modern software engineering.
             </p>
+            <div className="pt-2">
+              <span className="text-[11px] uppercase tracking-wider font-black text-white/60 block">Support &amp; Inquiries</span>
+              <a
+                href="mailto:buildmateadmin@gmail.com"
+                className="font-mono text-xs text-[#ffe17c] hover:underline flex items-center gap-1.5 mt-1"
+              >
+                <span>📧</span>
+                <span>buildmateadmin@gmail.com</span>
+              </a>
+            </div>
           </div>
 
           {/* Column 2: Portals & Workflows */}
@@ -109,6 +119,12 @@ export function Footer() {
                 <Link href="/contact" className="hover:text-[#ffe17c] transition">
                   Contact Us
                 </Link>
+                <a
+                  href="mailto:buildmateadmin@gmail.com"
+                  className="block text-xs font-mono text-[#ffe17c]/80 hover:text-[#ffe17c] mt-0.5"
+                >
+                  buildmateadmin@gmail.com
+                </a>
               </li>
               <li>
                 <Link href="/builder/apply" className="hover:text-[#ffe17c] transition">
