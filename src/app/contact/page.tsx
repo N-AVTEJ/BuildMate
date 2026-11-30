@@ -48,36 +48,37 @@ export default function ContactPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-[#fffdf0] border-2 border-black rounded-2xl p-6 neo-shadow-sm space-y-3">
               <span className="text-3xl block">📧</span>
-              <h3 className="font-heading font-black text-lg text-black">General Support &amp; Billing</h3>
+              <h3 className="font-heading font-black text-lg text-black">General Support &amp; Queries</h3>
               <p className="text-xs text-black/70 font-medium">
-                For questions regarding project milestones, checkout issues, or general platform inquiries:
+                For questions regarding project milestones, checkout issues, platform queries, or any assistance:
               </p>
               <div className="pt-2">
                 <a
-                  href="mailto:support@buildmate.dev"
+                  href="mailto:buildmateadmin@gmail.com"
                   className="font-mono text-sm font-black text-black hover:underline block"
                 >
-                  support@buildmate.dev
+                  buildmateadmin@gmail.com
                 </a>
-                <a
-                  href="mailto:madipadiganavtej@gmail.com"
-                  className="font-mono text-xs text-black/70 hover:underline block mt-0.5"
-                >
-                  madipadiganavtej@gmail.com
-                </a>
+                <span className="text-[11px] font-bold text-black/60 block mt-1">
+                  Active response channel (24-48 hours)
+                </span>
               </div>
             </div>
 
             <div className="bg-[#b7c6c2]/30 border-2 border-black rounded-2xl p-6 neo-shadow-sm space-y-3">
               <span className="text-3xl block">⚖️</span>
-              <h3 className="font-heading font-black text-lg text-black">Grievance &amp; Dispute Officer</h3>
+              <h3 className="font-heading font-black text-lg text-black">Grievance &amp; Dispute Redressal</h3>
               <p className="text-xs text-black/70 font-medium">
-                Designated officer for administrative dispute escalation and regulatory compliance:
+                Administrative dispute escalation, project mediation, and compliance queries:
               </p>
               <div className="pt-2 font-medium text-xs text-black/90 space-y-1">
-                <p><strong>Name:</strong> Navtej Madipadiga</p>
-                <p><strong>Role:</strong> Grievance Redressal Officer</p>
-                <p><strong>Email:</strong> grievances@buildmate.dev</p>
+                <p><strong>Department:</strong> BuildMate Administration</p>
+                <p>
+                  <strong>Email:</strong>{" "}
+                  <a href="mailto:buildmateadmin@gmail.com" className="font-mono font-bold hover:underline">
+                    buildmateadmin@gmail.com
+                  </a>
+                </p>
               </div>
             </div>
           </div>
