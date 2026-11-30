@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { builderApplications, notifications, userRoles } from "@/db/schema";
 import { getClientIp, rateLimit } from "@/lib/auth/rate-limit";
 import { validateResumeFile } from "@/lib/storage/resume-validation";
-import { uploadBufferToStorage } from "@/lib/storage";
+import { uploadBufferToStorage, isR2Configured } from "@/lib/storage";
 import { sendEmailFireAndForget } from "@/lib/email/resend";
 import { captureServerError } from "@/lib/observability/error-logger";
 
@@ -73,7 +73,12 @@ export async function POST(req: Request) {
         "resumes"
       );
 
-      resumeUrl = uploadResult.storageKey || uploadResult.fileUrl;
+      // If R2 is not configured, preserve base64 data URI in DB so files are never lost on serverless restarts
+      if (!isR2Configured()) {
+        resumeUrl = `data:${validation.detectedMime};base64,${buffer.toString("base64")}`;
+      } else {
+        resumeUrl = uploadResult.storageKey || uploadResult.fileUrl;
+      }
     } else {
       // JSON payload support
       const body = await req.json().catch(() => null);

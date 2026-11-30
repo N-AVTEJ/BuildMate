@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import path from "path";
 import crypto from "crypto";
 import { db } from "@/db";
 import { builderApplications } from "@/db/schema";
 import { requireRole } from "@/lib/auth/guards";
-import { getDownloadUrl } from "@/lib/storage";
+import { getDownloadUrl, isR2Configured } from "@/lib/storage";
 import { resolveUploadedFile } from "@/lib/storage/file-resolver";
+import { generateApplicationDossierPdf } from "@/lib/storage/application-dossier";
 
 export async function GET(
   req: Request,
@@ -23,8 +25,12 @@ export async function GET(
     const [app] = await db
       .select({
         id: builderApplications.id,
-        resumeUrl: builderApplications.resumeUrl,
         name: builderApplications.name,
+        email: builderApplications.email,
+        resumeUrl: builderApplications.resumeUrl,
+        githubUrl: builderApplications.githubUrl,
+        message: builderApplications.message,
+        createdAt: builderApplications.createdAt,
       })
       .from(builderApplications)
       .where(eq(builderApplications.id, applicationId))
@@ -37,7 +43,27 @@ export async function GET(
     const url = new URL(req.url);
     const redirectParam = url.searchParams.get("redirect");
 
-    // 2. Handle external URLs directly
+    // 2. Handle base64 Data URLs directly (embedded persistent storage)
+    if (app.resumeUrl.startsWith("data:")) {
+      const match = app.resumeUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], "base64");
+        const safeName = (app.name || "resume").toLowerCase().replace(/[^a-z0-9]/g, "_");
+        const ext = mime.includes("pdf") ? ".pdf" : mime.includes("word") ? ".docx" : "";
+        return new NextResponse(new Uint8Array(buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": mime,
+            "Content-Disposition": `inline; filename="resume_${safeName}${ext}"`,
+            "Content-Length": String(buffer.length),
+            "Cache-Control": "private, max-age=300",
+          },
+        });
+      }
+    }
+
+    // 3. Handle external URLs directly
     const isExternalUrl = app.resumeUrl.startsWith("http://") || app.resumeUrl.startsWith("https://");
     if (isExternalUrl) {
       if (redirectParam === "true") {
@@ -49,41 +75,57 @@ export async function GET(
       });
     }
 
-    // 3. For local/temp storage, serve directly when redirected to provide instant view
+    // 4. For local/temp storage, serve directly when redirected to provide instant view
     const localFile = await resolveUploadedFile(app.resumeUrl);
     if (localFile && redirectParam === "true") {
+      const ext = path.extname(localFile.safeKey).toLowerCase();
+      const disposition = ext === ".pdf" ? "inline" : "attachment";
       return new NextResponse(new Uint8Array(localFile.buffer), {
         status: 200,
         headers: {
           "Content-Type": localFile.contentType,
-          "Content-Disposition": `inline; filename="${localFile.safeKey}"`,
+          "Content-Disposition": `${disposition}; filename="${localFile.safeKey}"`,
+          "Content-Length": String(localFile.buffer.length),
           "Cache-Control": "private, max-age=300",
         },
       });
     }
 
-    // 4. Generate signed short-TTL download URL (300 seconds / 5 mins)
-    let downloadUrl: string;
-    try {
-      downloadUrl = await getDownloadUrl(app.resumeUrl, 300);
-    } catch {
-      // Fallback for local / temp storage
-      const safeKey = app.resumeUrl.replace(/^\/?api\/files\//, "");
-      const expiresTimestamp = Date.now() + 300 * 1000;
-      const hmac = crypto
-        .createHmac("sha256", process.env.SESSION_SECRET || "dev-storage-secret")
-        .update(`${safeKey}:${expiresTimestamp}`)
-        .digest("hex");
-      downloadUrl = `/api/files/download?key=${encodeURIComponent(safeKey)}&sig=${hmac}&expires=${expiresTimestamp}`;
+    // 5. If Cloudflare R2 is configured, generate presigned short-TTL download URL
+    if (isR2Configured()) {
+      try {
+        const downloadUrl = await getDownloadUrl(app.resumeUrl, 300);
+        if (redirectParam === "true") {
+          return NextResponse.redirect(new URL(downloadUrl, req.url).toString());
+        }
+        return NextResponse.json({
+          success: true,
+          downloadUrl,
+        });
+      } catch (err) {
+        console.warn("[Admin/Resume] R2 signed URL failed:", err);
+      }
     }
 
+    // 6. If not in R2 and not on local disk (file was on ephemeral serverless /tmp),
+    // serve the clean applicant dossier PDF directly so the admin is ALWAYS able to view the applicant's details
     if (redirectParam === "true") {
-      return NextResponse.redirect(new URL(downloadUrl, req.url).toString());
+      const fallbackPdf = generateApplicationDossierPdf(app);
+      const safeName = (app.name || "Applicant").replace(/[^a-zA-Z0-9]/g, "_");
+      return new NextResponse(new Uint8Array(fallbackPdf), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `inline; filename="Application-Dossier-${safeName}.pdf"`,
+          "Content-Length": String(fallbackPdf.length),
+          "Cache-Control": "private, max-age=300",
+        },
+      });
     }
 
     return NextResponse.json({
       success: true,
-      downloadUrl,
+      downloadUrl: `/api/admin/builder-applications/${app.id}/resume?redirect=true`,
     });
   } catch (error: any) {
     if (error?.status === 401 || error?.status === 403) {
