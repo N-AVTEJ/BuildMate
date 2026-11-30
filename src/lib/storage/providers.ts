@@ -55,6 +55,18 @@ export class LocalStorageProvider implements StorageProvider {
       await fs.mkdir(this.fallbackDir, { recursive: true });
       return this.fallbackDir;
     }
+
+    const cwd = process.cwd();
+    if (this.uploadDir === path.join(cwd, "storage", "uploads")) {
+      const nestedDir = path.join(cwd, "BuildMate", "storage", "uploads");
+      try {
+        await fs.access(nestedDir);
+        this.uploadDir = nestedDir;
+      } catch {
+        // Keep default uploadDir
+      }
+    }
+
     try {
       await fs.mkdir(this.uploadDir, { recursive: true });
       return this.uploadDir;

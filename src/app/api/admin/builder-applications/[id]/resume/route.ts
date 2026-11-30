@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { builderApplications } from "@/db/schema";
 import { requireRole } from "@/lib/auth/guards";
 import { getDownloadUrl } from "@/lib/storage";
+import { resolveUploadedFile } from "@/lib/storage/file-resolver";
 
 export async function GET(
   req: Request,
@@ -33,13 +34,41 @@ export async function GET(
       return NextResponse.json({ error: "Resume not found for application." }, { status: 404 });
     }
 
-    // 2. Generate signed short-TTL download URL (300 seconds / 5 mins)
+    const url = new URL(req.url);
+    const redirectParam = url.searchParams.get("redirect");
+
+    // 2. Handle external URLs directly
+    const isExternalUrl = app.resumeUrl.startsWith("http://") || app.resumeUrl.startsWith("https://");
+    if (isExternalUrl) {
+      if (redirectParam === "true") {
+        return NextResponse.redirect(app.resumeUrl);
+      }
+      return NextResponse.json({
+        success: true,
+        downloadUrl: app.resumeUrl,
+      });
+    }
+
+    // 3. For local/temp storage, serve directly when redirected to provide instant view
+    const localFile = await resolveUploadedFile(app.resumeUrl);
+    if (localFile && redirectParam === "true") {
+      return new NextResponse(new Uint8Array(localFile.buffer), {
+        status: 200,
+        headers: {
+          "Content-Type": localFile.contentType,
+          "Content-Disposition": `inline; filename="${localFile.safeKey}"`,
+          "Cache-Control": "private, max-age=300",
+        },
+      });
+    }
+
+    // 4. Generate signed short-TTL download URL (300 seconds / 5 mins)
     let downloadUrl: string;
     try {
       downloadUrl = await getDownloadUrl(app.resumeUrl, 300);
     } catch {
       // Fallback for local / temp storage
-      const safeKey = app.resumeUrl.replace(/^\/api\/files\//, "");
+      const safeKey = app.resumeUrl.replace(/^\/?api\/files\//, "");
       const expiresTimestamp = Date.now() + 300 * 1000;
       const hmac = crypto
         .createHmac("sha256", process.env.SESSION_SECRET || "dev-storage-secret")
@@ -47,9 +76,6 @@ export async function GET(
         .digest("hex");
       downloadUrl = `/api/files/download?key=${encodeURIComponent(safeKey)}&sig=${hmac}&expires=${expiresTimestamp}`;
     }
-
-    const url = new URL(req.url);
-    const redirectParam = url.searchParams.get("redirect");
 
     if (redirectParam === "true") {
       return NextResponse.redirect(new URL(downloadUrl, req.url).toString());

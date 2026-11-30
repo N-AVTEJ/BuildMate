@@ -8,6 +8,7 @@ import {
   HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { resolveUploadedFile } from "./storage/file-resolver";
 
 // Re-export storageProvider for existing routes (e.g. project requirements upload)
 import { storageProvider } from "./storage/providers";
@@ -313,20 +314,12 @@ export async function verifyStorageObjectExists(
       const item = localMockStorage.get(key)!;
       return { exists: true, size: item.size, contentType: item.contentType };
     }
-    // Also check local uploads dir if present
-    const localPath = path.join(process.cwd(), "storage", "uploads", path.basename(key));
-    const fallbackPath = path.join(require("os").tmpdir(), "buildmate-uploads", path.basename(key));
-    try {
-      const stat = await fs.stat(localPath);
-      return { exists: true, size: stat.size };
-    } catch {
-      try {
-        const stat = await fs.stat(fallbackPath);
-        return { exists: true, size: stat.size };
-      } catch {
-        return { exists: false };
-      }
+    // Also check local uploads dir using resilient multi-directory resolver
+    const resolved = await resolveUploadedFile(key);
+    if (resolved) {
+      return { exists: true, size: resolved.buffer.length, contentType: resolved.contentType };
     }
+    return { exists: false };
   }
 
   const s3 = getS3Client();

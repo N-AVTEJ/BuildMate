@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import path from "path";
-import fs from "fs/promises";
-import os from "os";
+import { resolveUploadedFile } from "@/lib/storage/file-resolver";
 
 export async function GET(
   _req: Request,
@@ -13,40 +11,16 @@ export async function GET(
       return NextResponse.json({ error: "File key required." }, { status: 400 });
     }
 
-    const safeKey = path.basename(key);
-    const localDir = path.join(process.cwd(), "storage", "uploads");
-    const tmpDir = path.join(os.tmpdir(), "buildmate-uploads");
-
-    let fileBuffer: Buffer | null = null;
-
-    try {
-      fileBuffer = await fs.readFile(path.join(localDir, safeKey));
-    } catch {
-      try {
-        fileBuffer = await fs.readFile(path.join(tmpDir, safeKey));
-      } catch {
-        // Not found
-      }
-    }
-
-    if (!fileBuffer) {
+    const resolved = await resolveUploadedFile(key);
+    if (!resolved) {
       return NextResponse.json({ error: "File not found." }, { status: 404 });
     }
 
-    const ext = path.extname(safeKey).toLowerCase();
-    let contentType = "application/octet-stream";
-    if (ext === ".pdf") contentType = "application/pdf";
-    else if (ext === ".png") contentType = "image/png";
-    else if (ext === ".jpg" || ext === ".jpeg") contentType = "image/jpeg";
-    else if (ext === ".docx") {
-      contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    }
-
-    return new NextResponse(new Uint8Array(fileBuffer), {
+    return new NextResponse(new Uint8Array(resolved.buffer), {
       status: 200,
       headers: {
-        "Content-Type": contentType,
-        "Content-Disposition": `inline; filename="${safeKey}"`,
+        "Content-Type": resolved.contentType,
+        "Content-Disposition": `inline; filename="${resolved.safeKey}"`,
         "Cache-Control": "private, max-age=300",
       },
     });

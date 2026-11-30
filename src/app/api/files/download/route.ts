@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import path from "path";
-import fs from "fs/promises";
 import crypto from "crypto";
-import os from "os";
+import { resolveUploadedFile } from "@/lib/storage/file-resolver";
 
 export async function GET(req: Request) {
   try {
@@ -55,22 +54,14 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Invalid signature." }, { status: 403 });
     }
 
-    const localDir = path.join(process.cwd(), "storage", "uploads");
-    const tmpDir = path.join(os.tmpdir(), "buildmate-uploads");
-
     let fileBuffer: Buffer | null = null;
-    let foundPath = "";
+    let contentType = "application/octet-stream";
 
-    try {
-      foundPath = path.join(localDir, safeKey);
-      fileBuffer = await fs.readFile(foundPath);
-    } catch {
-      try {
-        foundPath = path.join(tmpDir, safeKey);
-        fileBuffer = await fs.readFile(foundPath);
-      } catch {
-        // Not found locally
-      }
+    // 1. Resolve from local/persistent/temp storage locations
+    const localFile = await resolveUploadedFile(key);
+    if (localFile) {
+      fileBuffer = localFile.buffer;
+      contentType = localFile.contentType;
     }
 
     if (!fileBuffer) {
@@ -112,10 +103,10 @@ export async function GET(req: Request) {
     }
 
     const ext = path.extname(safeKey).toLowerCase();
-    let contentType = "application/octet-stream";
     if (ext === ".pdf") contentType = "application/pdf";
     else if (ext === ".png") contentType = "image/png";
     else if (ext === ".jpg" || ext === ".jpeg") contentType = "image/jpeg";
+    else if (ext === ".webp") contentType = "image/webp";
     else if (ext === ".docx") {
       contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     }
