@@ -90,6 +90,16 @@ export default function TermsPage() {
                 Users agree not to bypass the platform for off-platform payment avoidance, submit fraudulent proof receipts, or harass counter-parties. Violations result in immediate account suspension and platform remedies.
               </p>
             </section>
+
+            <section>
+              <h2 className="font-heading font-black text-xl text-black mb-2">6. Contact &amp; Legal Inquiries</h2>
+              <p>
+                For any questions regarding these Terms of Service, platform policies, or account queries, contact our administrative team at{" "}
+                <a href="mailto:buildmateadmin@gmail.com" className="text-black font-black underline">
+                  buildmateadmin@gmail.com
+                </a>.
+              </p>
+            </section>
           </div>
 
           <div className="pt-6 border-t-2 border-black/10 flex justify-between items-center text-xs font-bold text-black/60">
