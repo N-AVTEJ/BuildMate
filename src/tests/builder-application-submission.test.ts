@@ -3,6 +3,7 @@ import { POST as submitApplicationRoute } from "@/app/api/builder-applications/r
 import { GET as getAdminApplicationsRoute } from "@/app/api/admin/builder-applications/route";
 import { GET as getResumeRoute } from "@/app/api/admin/builder-applications/[id]/resume/route";
 import { GET as downloadFileRoute } from "@/app/api/files/download/route";
+import { getDownloadUrl } from "@/lib/storage";
 import { db } from "@/db";
 import { users, userRoles, builderApplications, notifications, sessions } from "@/db/schema";
 import { createSession, testRequestContext } from "@/lib/auth/session";
@@ -134,36 +135,52 @@ describe("Phase 16 — Builder Application Flow & Admin Verification", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.success).toBe(true);
+    expect(data.available).toBe(true);
+    expect(data.viewUrl).toBeDefined();
     expect(data.downloadUrl).toBeDefined();
 
-    // Now test downloading from the local/tmp file handler
-    const downloadReq = new Request(`http://localhost:3000${data.downloadUrl}`, {
-      method: "GET",
-    });
+    // Test inline viewing and attachment downloading through the admin resume endpoint
+    if (data.downloadUrl.startsWith("/api/admin/builder-applications/")) {
+      const viewReq = new Request(`http://localhost:3000${data.viewUrl}`, { method: "GET" });
+      const viewRes = await testRequestContext.run(
+        { cookie: `buildmate_session=${adminToken}` },
+        () => getResumeRoute(viewReq, { params: Promise.resolve({ id: appId }) })
+      );
+      expect(viewRes.status).toBe(200);
+      expect(viewRes.headers.get("content-type")).toBe("application/pdf");
+      expect(viewRes.headers.get("content-disposition")).toContain("inline;");
 
-    const downloadRes = await downloadFileRoute(downloadReq);
-    expect(downloadRes.status).toBe(200);
-    expect(downloadRes.headers.get("content-type")).toBe("application/pdf");
-    const downloadedArrayBuffer = await downloadRes.arrayBuffer();
-    expect(downloadedArrayBuffer.byteLength).toBeGreaterThan(0);
+      const downloadReq = new Request(`http://localhost:3000${data.downloadUrl}`, { method: "GET" });
+      const downloadRes = await testRequestContext.run(
+        { cookie: `buildmate_session=${adminToken}` },
+        () => getResumeRoute(downloadReq, { params: Promise.resolve({ id: appId }) })
+      );
+      expect(downloadRes.status).toBe(200);
+      expect(downloadRes.headers.get("content-type")).toBe("application/pdf");
+      expect(downloadRes.headers.get("content-disposition")).toContain("attachment;");
+      const downloadedArrayBuffer = await downloadRes.arrayBuffer();
+      expect(downloadedArrayBuffer.byteLength).toBeGreaterThan(0);
+    } else {
+      const downloadReq = new Request(`http://localhost:3000${data.downloadUrl}`, {
+        method: "GET",
+      });
+      const downloadRes = await downloadFileRoute(downloadReq);
+      expect(downloadRes.status).toBe(200);
+      expect(downloadRes.headers.get("content-type")).toBe("application/pdf");
+      const downloadedArrayBuffer = await downloadRes.arrayBuffer();
+      expect(downloadedArrayBuffer.byteLength).toBeGreaterThan(0);
+    }
   });
 
   it("4. Download route rejects tampered or invalid signatures with 403", async () => {
-    const appId = createdAppIds[0];
-    const req = new Request(`http://localhost:3000/api/admin/builder-applications/${appId}/resume`, {
-      method: "GET",
-    });
-
-    const res = await testRequestContext.run(
-      { cookie: `buildmate_session=${adminToken}` },
-      () => getResumeRoute(req, { params: Promise.resolve({ id: appId }) })
-    );
-
-    const data = await res.json();
-    const validUrl = data.downloadUrl;
+    const signedLocalUrl = await getDownloadUrl("/api/files/resumes/test.pdf", 300);
+    expect(signedLocalUrl).toContain("sig=");
 
     // Tamper with the signature
-    const tamperedUrl = validUrl.replace(/sig=[a-f0-9]{64}/, "sig=0000000000000000000000000000000000000000000000000000000000000000");
+    const tamperedUrl = signedLocalUrl.replace(
+      /sig=[a-f0-9]{64}/,
+      "sig=0000000000000000000000000000000000000000000000000000000000000000"
+    );
     const downloadReq = new Request(`http://localhost:3000${tamperedUrl}`, {
       method: "GET",
     });
