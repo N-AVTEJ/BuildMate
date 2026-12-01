@@ -10,6 +10,38 @@ import { BuilderApplicationsTable, BuilderApplicationItem } from "@/components/a
 
 export const dynamic = "force-dynamic";
 
+function summarizeResume(rawResumeUrl: string | null | undefined): {
+  hasResume: boolean;
+  resumeFormat: "pdf" | "docx" | "unknown" | null;
+  resumeUrl: string;
+} {
+  const trimmed = rawResumeUrl?.trim() || "";
+  if (!trimmed) {
+    return { hasResume: false, resumeFormat: null, resumeUrl: "" };
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("data:")) {
+    if (lower.startsWith("data:application/pdf")) {
+      return { hasResume: true, resumeFormat: "pdf", resumeUrl: "embedded:pdf" };
+    }
+    if (lower.includes("wordprocessingml") || lower.includes("msword")) {
+      return { hasResume: true, resumeFormat: "docx", resumeUrl: "embedded:docx" };
+    }
+    return { hasResume: true, resumeFormat: "unknown", resumeUrl: "embedded:file" };
+  }
+
+  const pathWithoutQuery = lower.split("?")[0];
+  if (pathWithoutQuery.endsWith(".pdf")) {
+    return { hasResume: true, resumeFormat: "pdf", resumeUrl: trimmed };
+  }
+  if (pathWithoutQuery.endsWith(".docx")) {
+    return { hasResume: true, resumeFormat: "docx", resumeUrl: trimmed };
+  }
+
+  return { hasResume: true, resumeFormat: "unknown", resumeUrl: trimmed };
+}
+
 export default async function AdminBuilderApplicationsPage() {
   // 1. Server-Side Authentication Guard
   const auth = await getOptionalAuth();
@@ -57,16 +89,21 @@ export default async function AdminBuilderApplicationsPage() {
     .orderBy(desc(builderApplications.createdAt))
     .limit(50);
 
-  const applications: BuilderApplicationItem[] = rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    email: r.email,
-    resumeUrl: r.resumeUrl,
-    githubUrl: r.githubUrl,
-    message: r.message,
-    status: r.status,
-    createdAt: r.createdAt.toISOString(),
-  }));
+  const applications: BuilderApplicationItem[] = rows.map((r) => {
+    const resumeSummary = summarizeResume(r.resumeUrl);
+    return {
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      hasResume: resumeSummary.hasResume,
+      resumeFormat: resumeSummary.resumeFormat,
+      resumeUrl: resumeSummary.resumeUrl,
+      githubUrl: r.githubUrl,
+      message: r.message,
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+    };
+  });
 
   const pendingCount = applications.filter((a) => a.status === "PENDING").length;
 
