@@ -148,7 +148,7 @@ export async function GET(
 
     // 2. Handle base64 Data URLs directly (embedded DB fallback storage)
     if (rawResumeUrl.startsWith("data:")) {
-      const match = rawResumeUrl.match(/^data:([^;,]+);base64,(.+)$/s);
+      const match = rawResumeUrl.match(/^data:([^;,]+);base64,([\s\S]+)$/);
       if (!match) {
         return NextResponse.json(
           { error: "Stored resume data is invalid or unavailable.", unavailable: true },
