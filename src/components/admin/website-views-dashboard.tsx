@@ -431,12 +431,13 @@ export function WebsiteViewsDashboard({ initialData }: WebsiteViewsDashboardProp
                         <td className="px-6 py-4 border-r-2 border-black/10 whitespace-nowrap">
                           <button
                             type="button"
+                            disabled={isLoading}
                             onClick={() => {
                               setPathInput(page.path);
                               void fetchAnalytics(selectedDays, page.path);
                             }}
                             title={`Filter by ${page.path}`}
-                            className="font-mono text-xs font-bold text-black bg-[#ffe17c]/50 hover:bg-[#ffe17c] border border-black px-2 py-1 rounded transition"
+                            className="font-mono text-xs font-bold text-black bg-[#ffe17c]/50 hover:bg-[#ffe17c] border border-black px-2 py-1 rounded transition disabled:opacity-50"
                           >
                             {page.path}
                           </button>
