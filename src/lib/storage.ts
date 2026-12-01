@@ -74,12 +74,11 @@ export function isR2Configured(config: StorageConfig = getR2Config()): boolean {
   );
 }
 
-// Singleton S3 client instance for Cloudflare R2
+// Singleton S3 client instance for Cloudflare R2 (keyed by config so env changes invalidate cleanly)
 let s3ClientInstance: S3Client | null = null;
+let s3ClientConfigKey: string | null = null;
 
 function getS3Client(): S3Client {
-  if (s3ClientInstance) return s3ClientInstance;
-
   const config = getR2Config();
   const isProduction = process.env.NODE_ENV === "production";
 
@@ -92,6 +91,11 @@ function getS3Client(): S3Client {
     }
   }
 
+  const configKey = `${config.accountId || ""}|${config.accessKeyId || ""}|${config.secretAccessKey || ""}|${config.endpoint || ""}`;
+  if (s3ClientInstance && s3ClientConfigKey === configKey) {
+    return s3ClientInstance;
+  }
+
   s3ClientInstance = new S3Client({
     region: "auto",
     endpoint: config.endpoint,
@@ -100,6 +104,7 @@ function getS3Client(): S3Client {
       secretAccessKey: config.secretAccessKey || "mock-secret-key",
     },
   });
+  s3ClientConfigKey = configKey;
 
   return s3ClientInstance;
 }
@@ -260,7 +265,8 @@ export async function getUploadUrl(
  */
 export async function getDownloadUrl(
   key: string,
-  expiresInSeconds = 60
+  expiresInSeconds = 60,
+  options?: { responseContentDisposition?: string; responseContentType?: string }
 ): Promise<string> {
   const config = getR2Config();
 
@@ -288,6 +294,12 @@ export async function getDownloadUrl(
   const command = new GetObjectCommand({
     Bucket: config.bucketName,
     Key: key,
+    ...(options?.responseContentDisposition
+      ? { ResponseContentDisposition: options.responseContentDisposition }
+      : {}),
+    ...(options?.responseContentType
+      ? { ResponseContentType: options.responseContentType }
+      : {}),
   });
 
   return await getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
@@ -389,4 +401,157 @@ export async function uploadBufferToStorage(
     storageKey: uploadResult.storageKey,
     fileUrl: uploadResult.fileUrl,
   };
+}
+
+function isS3NotFoundError(error: any): boolean {
+  return (
+    error?.name === "NotFound" ||
+    error?.name === "NoSuchKey" ||
+    error?.Code === "NoSuchKey" ||
+    error?.$metadata?.httpStatusCode === 404
+  );
+}
+
+/**
+ * Normalizes a storage key or `/api/files/...` path into ordered candidate R2 object keys.
+ * Rejects path traversal (`..`, `\0`) and malformed URI encodings.
+ */
+export function resolveR2CandidateKeys(rawKey: string): string[] {
+  if (!rawKey || typeof rawKey !== "string" || rawKey.includes("\0")) {
+    return [];
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawKey.split("?")[0]);
+  } catch {
+    return [];
+  }
+
+  const cleanKey = decoded
+    .replace(/^\/?api\/files\//, "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .trim();
+
+  if (!cleanKey || cleanKey.includes("..") || cleanKey.includes("\0")) {
+    return [];
+  }
+
+  const safeKey = path.posix.basename(cleanKey);
+  if (!safeKey || safeKey === "." || safeKey === "..") {
+    return [];
+  }
+
+  return Array.from(new Set([cleanKey, `resumes/${safeKey}`, safeKey].filter(Boolean)));
+}
+
+/**
+ * Checks whether an object exists in Cloudflare R2 across normalized candidate keys.
+ * Returns metadata on hit, `null` if all candidates return 404/NoSuchKey, and throws on
+ * configuration or service errors.
+ */
+export async function headR2Object(
+  rawKey: string
+): Promise<{ key: string; contentType?: string; contentLength?: number } | null> {
+  const config = getR2Config();
+  if (!isR2Configured(config)) {
+    throw new StorageConfigurationError(
+      "Storage service is currently unavailable. Cloudflare R2 storage is not configured.",
+      503
+    );
+  }
+
+  const candidates = resolveR2CandidateKeys(rawKey);
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const s3 = getS3Client();
+  for (const candidate of candidates) {
+    try {
+      const head = await s3.send(
+        new HeadObjectCommand({
+          Bucket: config.bucketName,
+          Key: candidate,
+        })
+      );
+      return {
+        key: candidate,
+        contentType: head.ContentType,
+        contentLength: head.ContentLength,
+      };
+    } catch (error: any) {
+      if (isS3NotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Downloads an object from Cloudflare R2 across normalized candidate keys.
+ * Returns `{ key, buffer, contentType }` on hit, `null` if all candidates return 404/NoSuchKey,
+ * and throws on configuration or service errors.
+ */
+export async function getR2Object(
+  rawKey: string
+): Promise<{ key: string; buffer: Buffer; contentType?: string } | null> {
+  const config = getR2Config();
+  if (!isR2Configured(config)) {
+    throw new StorageConfigurationError(
+      "Storage service is currently unavailable. Cloudflare R2 storage is not configured.",
+      503
+    );
+  }
+
+  const candidates = resolveR2CandidateKeys(rawKey);
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const s3 = getS3Client();
+  for (const candidate of candidates) {
+    try {
+      const res = await s3.send(
+        new GetObjectCommand({
+          Bucket: config.bucketName,
+          Key: candidate,
+        })
+      );
+      if (!res.Body) {
+        continue;
+      }
+
+      let buffer: Buffer;
+      if (typeof (res.Body as any).transformToByteArray === "function") {
+        const bytes = await (res.Body as any).transformToByteArray();
+        buffer = Buffer.from(bytes);
+      } else if (Symbol.asyncIterator in (res.Body as any)) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of res.Body as AsyncIterable<Uint8Array | string>) {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
+        }
+        buffer = Buffer.concat(chunks);
+      } else {
+        continue;
+      }
+
+      return {
+        key: candidate,
+        buffer,
+        contentType: res.ContentType,
+      };
+    } catch (error: any) {
+      if (isS3NotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return null;
 }
