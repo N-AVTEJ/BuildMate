@@ -49,7 +49,8 @@ export type AuthAction =
   | "PROJECT_RAISE_DISPUTE"
   | "DISPUTE_CANCEL"
   | "ADMIN_VIEW_DISPUTES"
-  | "ADMIN_RESOLVE_DISPUTE";
+  | "ADMIN_RESOLVE_DISPUTE"
+  | "ADMIN_VIEW_WEBSITE_VIEWS";
 
 export interface ProjectResourceContext {
   clientId?: string;
@@ -370,6 +371,7 @@ export function can(
 
     case "ADMIN_VIEW_DISPUTES":
     case "ADMIN_RESOLVE_DISPUTE":
+    case "ADMIN_VIEW_WEBSITE_VIEWS":
       if (!isAdmin) {
         return { allowed: false, reason: "Administrator role required." };
       }
