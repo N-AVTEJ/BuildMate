@@ -134,6 +134,13 @@ export default async function AdminDashboardPage() {
               <span>💳 Payment Verification Queue</span>
               <span>→</span>
             </Link>
+            <Link
+              href="/admin/website-views"
+              className="neo-btn inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-200 hover:bg-[#ffe17c] text-[#171e19] text-xs font-black uppercase tracking-wider border-2 border-black neo-shadow-sm transition"
+            >
+              <span>📊 Website Views</span>
+              <span>→</span>
+            </Link>
           </div>
         </div>
 
