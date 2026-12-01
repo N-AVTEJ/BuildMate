@@ -134,10 +134,10 @@ export function BuilderApplicationsTable({
       } else {
         triggerBrowserDownload(meta.downloadUrl, meta.filename || "resume", true);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatusMessage({
         id: app.id,
-        text: err?.message || "Failed to download resume.",
+        text: err instanceof Error ? err.message : "Failed to download resume.",
         type: "error",
       });
     } finally {
@@ -222,10 +222,10 @@ export function BuilderApplicationsTable({
           isObjectUrl: false,
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setStatusMessage({
         id: app.id,
-        text: err?.message || "Failed to open resume preview.",
+        text: err instanceof Error ? err.message : "Failed to open resume preview.",
         type: "error",
       });
     } finally {
