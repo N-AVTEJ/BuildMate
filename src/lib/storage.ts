@@ -403,12 +403,18 @@ export async function uploadBufferToStorage(
   };
 }
 
-function isS3NotFoundError(error: any): boolean {
+function isS3NotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
   return (
-    error?.name === "NotFound" ||
-    error?.name === "NoSuchKey" ||
-    error?.Code === "NoSuchKey" ||
-    error?.$metadata?.httpStatusCode === 404
+    err.name === "NotFound" ||
+    err.name === "NoSuchKey" ||
+    err.Code === "NoSuchKey" ||
+    err.$metadata?.httpStatusCode === 404
   );
 }
 
@@ -481,7 +487,7 @@ export async function headR2Object(
         contentType: head.ContentType,
         contentLength: head.ContentLength,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (isS3NotFoundError(error)) {
         continue;
       }
@@ -527,12 +533,15 @@ export async function getR2Object(
       }
 
       let buffer: Buffer;
-      if (typeof (res.Body as any).transformToByteArray === "function") {
-        const bytes = await (res.Body as any).transformToByteArray();
+      const body = res.Body as {
+        transformToByteArray?: () => Promise<Uint8Array>;
+      } & Partial<AsyncIterable<Uint8Array | string>>;
+      if (typeof body.transformToByteArray === "function") {
+        const bytes = await body.transformToByteArray();
         buffer = Buffer.from(bytes);
-      } else if (Symbol.asyncIterator in (res.Body as any)) {
+      } else if (Symbol.asyncIterator in body) {
         const chunks: Buffer[] = [];
-        for await (const chunk of res.Body as AsyncIterable<Uint8Array | string>) {
+        for await (const chunk of body as AsyncIterable<Uint8Array | string>) {
           chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
         }
         buffer = Buffer.concat(chunks);
@@ -545,7 +554,7 @@ export async function getR2Object(
         buffer,
         contentType: res.ContentType,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (isS3NotFoundError(error)) {
         continue;
       }
