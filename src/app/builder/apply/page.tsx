@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { validateBuilderGitHubProfile } from "@/lib/builder-application-validation";
 
 export default function BuilderApplyPage() {
   const [formData, setFormData] = useState({
@@ -59,6 +60,12 @@ export default function BuilderApplyPage() {
       return;
     }
 
+    const githubValidation = validateBuilderGitHubProfile(formData.githubUrl);
+    if (!githubValidation.valid || !githubValidation.normalizedUrl) {
+      setError(githubValidation.error || "Please provide a valid GitHub profile URL.");
+      return;
+    }
+
     if (!resumeFile) {
       setError("Please upload your resume (.pdf or .docx, max 5 MB).");
       return;
@@ -75,13 +82,7 @@ export default function BuilderApplyPage() {
       const data = new FormData();
       data.append("name", formData.name.trim());
       data.append("email", formData.email.trim());
-      let formattedGithub = formData.githubUrl.trim();
-      if (formattedGithub && !/^https?:\/\//i.test(formattedGithub)) {
-        formattedGithub = `https://${formattedGithub}`;
-      }
-      if (formattedGithub) {
-        data.append("githubUrl", formattedGithub);
-      }
+      data.append("githubUrl", githubValidation.normalizedUrl);
       if (formData.message.trim()) {
         data.append("message", formData.message.trim());
       }
@@ -231,6 +232,27 @@ export default function BuilderApplyPage() {
                 </div>
 
                 <div>
+                  <label htmlFor="githubUrl" className="block text-xs font-black uppercase tracking-wider text-black mb-2">
+                    GitHub Profile (required) <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="githubUrl"
+                    name="githubUrl"
+                    type="url"
+                    required
+                    maxLength={500}
+                    value={formData.githubUrl}
+                    onChange={(e) => setFormData({ ...formData, githubUrl: e.target.value })}
+                    placeholder="https://github.com/username"
+                    aria-describedby="githubUrl-help"
+                    className="w-full px-4 py-3 rounded-xl border-2 border-black text-base font-medium text-black placeholder-gray-400 focus:outline-none focus:bg-[#ffe17c]/20 neo-shadow-sm transition"
+                  />
+                  <p id="githubUrl-help" className="mt-1 text-xs font-semibold text-black/70">
+                    Use an https://github.com/username profile URL.
+                  </p>
+                </div>
+
+                <div>
                   <label htmlFor="email" className="block text-xs font-black uppercase tracking-wider text-black mb-2">
                     Email Address <span className="text-red-600">*</span>
                   </label>
@@ -243,22 +265,6 @@ export default function BuilderApplyPage() {
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     placeholder="alex@example.com"
-                    className="w-full px-4 py-3 rounded-xl border-2 border-black text-base font-medium text-black placeholder-gray-400 focus:outline-none focus:bg-[#ffe17c]/20 neo-shadow-sm transition"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="githubUrl" className="block text-xs font-black uppercase tracking-wider text-black mb-2">
-                    GitHub Profile / Portfolio Link <span className="text-black/50 lowercase font-normal">(optional)</span>
-                  </label>
-                  <input
-                    id="githubUrl"
-                    name="githubUrl"
-                    type="url"
-                    maxLength={500}
-                    value={formData.githubUrl}
-                    onChange={(e) => setFormData({ ...formData, githubUrl: e.target.value })}
-                    placeholder="https://github.com/username"
                     className="w-full px-4 py-3 rounded-xl border-2 border-black text-base font-medium text-black placeholder-gray-400 focus:outline-none focus:bg-[#ffe17c]/20 neo-shadow-sm transition"
                   />
                 </div>
