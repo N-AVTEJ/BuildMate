@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { validateBuilderGitHubProfile } from "@/lib/builder-application-validation";
 
 export interface BuilderApplicationItem {
   id: string;
@@ -383,25 +384,40 @@ export function BuilderApplicationsTable({
 
                     {/* GitHub profile first, with resume as supporting material */}
                     <td className="px-6 py-4 border-r-2 border-black/10 space-y-1.5">
-                      {app.githubUrl ? (
-                        <a
-                          href={app.githubUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex max-w-[240px] flex-col items-start gap-1 rounded-lg border-2 border-black bg-[#ffe17c] px-3 py-2 text-black hover:bg-black hover:text-[#ffe17c]"
-                        >
-                          <span className="text-[10px] font-heading font-black uppercase tracking-wider">
-                            ★ GitHub Profile
-                          </span>
-                          <span className="max-w-full truncate text-xs font-mono font-bold underline">
-                            {app.githubUrl.replace(/^https?:\/\//, "")}
-                          </span>
-                        </a>
-                      ) : (
-                        <span className="inline-flex rounded-lg border border-black/30 bg-black/5 px-2 py-1 text-[10px] font-heading font-black uppercase tracking-wider text-black/60">
-                          GitHub not provided
-                        </span>
-                      )}
+                      {(() => {
+                        if (!app.githubUrl) {
+                          return (
+                            <span className="inline-flex rounded-lg border border-black/30 bg-black/5 px-2 py-1 text-[10px] font-heading font-black uppercase tracking-wider text-black/60">
+                              GitHub not provided
+                            </span>
+                          );
+                        }
+
+                        const profile = validateBuilderGitHubProfile(app.githubUrl);
+                        if (!profile.valid || !profile.normalizedUrl) {
+                          return (
+                            <span className="inline-flex rounded-lg border border-black/30 bg-black/5 px-2 py-1 text-[10px] font-heading font-black uppercase tracking-wider text-black/60">
+                              Invalid GitHub profile
+                            </span>
+                          );
+                        }
+
+                        return (
+                          <a
+                            href={profile.normalizedUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex max-w-[240px] flex-col items-start gap-1 rounded-lg border-2 border-black bg-[#ffe17c] px-3 py-2 text-black hover:bg-black hover:text-[#ffe17c]"
+                          >
+                            <span className="text-[10px] font-heading font-black uppercase tracking-wider">
+                              ★ GitHub Profile
+                            </span>
+                            <span className="max-w-full truncate text-xs font-mono font-bold underline">
+                              {profile.normalizedUrl.replace(/^https?:\/\//, "")}
+                            </span>
+                          </a>
+                        );
+                      })()}
                       {(() => {
                         const hasResume = app.hasResume ?? Boolean(app.resumeUrl?.trim());
                         const unavailableReason = resumeUnavailable[app.id];
