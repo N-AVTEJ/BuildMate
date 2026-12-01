@@ -147,6 +147,6 @@ describe("Phase 15 Task 3 — Builder Dashboard Navigation & Responsive Layout I
     // Verifies client-side navigation to project chat
     expect(html).toContain('href="/projects/proj_dispute_123/messages"');
     // Verifies action button exists with immediate action classes
-    expect(html).toContain("Withdraw / Cancel Dispute");
+    expect(html).toContain("Withdraw Problem Report");
   });
 });
