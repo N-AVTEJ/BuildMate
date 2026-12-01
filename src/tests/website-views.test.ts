@@ -6,7 +6,7 @@ import { NextRequest, type NextFetchEvent } from "next/server";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { pageViewDaily, sessions, userRoles, users } from "@/db/schema";
-import { createSession, testRequestContext, validateSessionToken } from "@/lib/auth/session";
+import { createSession, testRequestContext, validateSession } from "@/lib/auth/session";
 import { can } from "@/lib/authorization";
 import {
   formatUtcDate,
@@ -319,9 +319,9 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
 
   describe("Authorization & GET /api/admin/website-views", () => {
     it("enforces ADMIN_VIEW_WEBSITE_VIEWS in authorization matrix", async () => {
-      const adminAuth = await validateSessionToken(adminToken);
-      const clientAuth = await validateSessionToken(clientToken);
-      const builderAuth = await validateSessionToken(builderToken);
+      const adminAuth = await validateSession(adminToken);
+      const clientAuth = await validateSession(clientToken);
+      const builderAuth = await validateSession(builderToken);
 
       expect(can(null, "ADMIN_VIEW_WEBSITE_VIEWS").allowed).toBe(false);
       expect(can(clientAuth, "ADMIN_VIEW_WEBSITE_VIEWS").allowed).toBe(false);
