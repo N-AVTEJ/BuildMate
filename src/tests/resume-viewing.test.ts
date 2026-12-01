@@ -242,12 +242,12 @@ describe("Admin Builder Resume Viewing, Downloading & File Resolution", () => {
     const appId = await insertApplication("R2 Builder", "resumes/r2-resume-123.pdf");
 
     // 1. Available R2 object
-    const sendSpy = vi.spyOn(S3Client.prototype, "send").mockImplementation(async (command: unknown) => {
+    const sendImpl = async (command: unknown) => {
       if (command instanceof HeadObjectCommand) {
         return {
           ContentType: "application/pdf",
           ContentLength: samplePdfBytes.length,
-        } as Awaited<ReturnType<S3Client["send"]>>;
+        };
       }
       if (command instanceof GetObjectCommand) {
         return {
@@ -255,10 +255,13 @@ describe("Admin Builder Resume Viewing, Downloading & File Resolution", () => {
           Body: {
             transformToByteArray: async () => new Uint8Array(samplePdfBytes),
           },
-        } as Awaited<ReturnType<S3Client["send"]>>;
+        };
       }
       throw new Error("Unexpected S3 command");
-    });
+    };
+    const sendSpy = vi
+      .spyOn(S3Client.prototype, "send")
+      .mockImplementation(sendImpl as unknown as typeof S3Client.prototype.send);
 
     const metaRes = await callResumeRoute(appId, "", adminToken);
     expect(metaRes.status).toBe(200);
