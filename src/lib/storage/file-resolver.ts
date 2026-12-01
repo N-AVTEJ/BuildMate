@@ -39,11 +39,32 @@ export function getStorageCandidateDirs(): string[] {
  * Supports keys with or without prefixes (e.g. "resumes/...", "/api/files/...").
  */
 export async function resolveUploadedFile(rawKey: string): Promise<ResolvedFile | null> {
-  if (!rawKey) return null;
+  if (!rawKey || typeof rawKey !== "string" || rawKey.includes("\0")) return null;
 
   // Clean the key from URL prefixes, query strings, or URI encoding
-  let cleanKey = decodeURIComponent(rawKey.split("?")[0].replace(/^\/?api\/files\//, "").trim());
+  let decodedKey: string;
+  try {
+    decodedKey = decodeURIComponent(rawKey.split("?")[0]);
+  } catch {
+    return null;
+  }
+
+  const cleanKey = decodedKey.replace(/^\/?api\/files\//, "").trim();
+  if (
+    !cleanKey ||
+    cleanKey.includes("..") ||
+    cleanKey.includes("\0") ||
+    cleanKey.startsWith("/") ||
+    cleanKey.startsWith("\\") ||
+    path.isAbsolute(cleanKey)
+  ) {
+    return null;
+  }
+
   const safeKey = path.basename(cleanKey);
+  if (!safeKey || safeKey === "." || safeKey === "..") {
+    return null;
+  }
 
   const candidateDirs = getStorageCandidateDirs();
   const subPathVariations = [
@@ -55,8 +76,12 @@ export async function resolveUploadedFile(rawKey: string): Promise<ResolvedFile 
   ];
 
   for (const dir of candidateDirs) {
+    const resolvedDir = path.resolve(dir);
     for (const subPath of subPathVariations) {
-      const fullPath = path.resolve(dir, subPath);
+      const fullPath = path.resolve(resolvedDir, subPath);
+      if (!fullPath.startsWith(resolvedDir + path.sep)) {
+        continue;
+      }
       try {
         const buffer = await fs.readFile(fullPath);
         const ext = path.extname(safeKey).toLowerCase();
