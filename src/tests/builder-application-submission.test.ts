@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { vi } from "vitest";
+import { S3Client } from "@aws-sdk/client-s3";
 import { POST as submitApplicationRoute } from "@/app/api/builder-applications/route";
 import { GET as getAdminApplicationsRoute } from "@/app/api/admin/builder-applications/route";
 import { GET as getResumeRoute } from "@/app/api/admin/builder-applications/[id]/resume/route";
 import { GET as downloadFileRoute } from "@/app/api/files/download/route";
-import { getDownloadUrl } from "@/lib/storage";
+import { getDownloadUrl, storageProvider } from "@/lib/storage";
 import { db } from "@/db";
 import { users, userRoles, builderApplications, notifications, sessions } from "@/db/schema";
 import { createSession, testRequestContext } from "@/lib/auth/session";
@@ -98,6 +100,104 @@ describe("Phase 16 — Builder Application Flow & Admin Verification", () => {
 
     const relevantNotif = adminNotifs.find((n) => n.message.includes("Atharva Sanpurkar"));
     expect(relevantNotif).toBeDefined();
+  });
+
+  it("stores a durable resume reference when a configured R2 upload falls back to local storage", async () => {
+    const r2EnvNames = [
+      "R2_ACCOUNT_ID",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+      "R2_BUCKET_NAME",
+      "R2_ENDPOINT",
+    ] as const;
+    const previousR2Env = Object.fromEntries(
+      r2EnvNames.map((name) => [name, process.env[name]])
+    );
+
+    for (const name of r2EnvNames) {
+      process.env[name] = `test-${name.toLowerCase()}`;
+    }
+    process.env.R2_ENDPOINT = "https://test.r2.cloudflarestorage.com";
+
+    const pdfBuffer = Buffer.concat([
+      Buffer.from("%PDF-1.4\n"),
+      Buffer.from("1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"),
+    ]);
+
+    vi.spyOn(S3Client.prototype, "send").mockImplementation(
+      (async () => {
+        throw new Error("simulated R2 outage");
+      }) as unknown as typeof S3Client.prototype.send
+    );
+    vi.spyOn(storageProvider, "upload").mockResolvedValue({
+      storageKey: "local-fallback.pdf",
+      fileUrl: "/api/files/local-fallback.pdf",
+      backend: "local",
+    });
+
+    try {
+      const formData = new FormData();
+      formData.append("name", "R2 Fallback Applicant");
+      formData.append("email", `r2_fallback_${Date.now()}@example.com`);
+      formData.append("githubUrl", "https://github.com/r2-fallback-applicant");
+      formData.append("resume", new Blob([pdfBuffer], { type: "application/pdf" }), "resume.pdf");
+
+      const res = await submitApplicationRoute(
+        new Request("http://localhost:3000/api/builder-applications", {
+          method: "POST",
+          body: formData,
+        })
+      );
+      expect(res.status).toBe(201);
+      const { id } = await res.json();
+      createdAppIds.push(id);
+
+      const [saved] = await db
+        .select()
+        .from(builderApplications)
+        .where(eq(builderApplications.id, id));
+      expect(saved.resumeUrl).toMatch(/^data:application\/pdf;base64,/);
+
+      const inlineReq = new Request(
+        `http://localhost:3000/api/admin/builder-applications/${id}/resume?redirect=true&disposition=inline`
+      );
+      const inlineRes = await testRequestContext.run(
+        { cookie: `buildmate_session=${adminToken}` },
+        () => getResumeRoute(inlineReq, { params: Promise.resolve({ id }) })
+      );
+      expect(inlineRes.status).toBe(200);
+      expect(inlineRes.headers.get("content-disposition")).toContain("inline;");
+      expect(Buffer.from(await inlineRes.arrayBuffer())).toEqual(pdfBuffer);
+    } finally {
+      vi.restoreAllMocks();
+      for (const name of r2EnvNames) {
+        const previousValue = previousR2Env[name];
+        if (previousValue === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = previousValue;
+        }
+      }
+    }
+  });
+
+  it("rejects missing and non-GitHub profile URLs", async () => {
+    for (const githubUrl of [undefined, "http://github.com/applicant", "https://github.com.attacker.test/applicant"]) {
+      const body = {
+        name: "Invalid Profile Applicant",
+        email: `invalid_profile_${Date.now()}@example.com`,
+        resumeUrl: "resumes/already-stored.pdf",
+        githubUrl,
+      };
+      const res = await submitApplicationRoute(
+        new Request("http://localhost:3000/api/builder-applications", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      );
+      expect(res.status).toBe(400);
+    }
   });
 
   it("2. Admin can view applications queue with limit and filter", async () => {
