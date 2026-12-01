@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { db } from "@/db";
 import { builderApplications } from "@/db/schema";
 import { requireRole } from "@/lib/auth/guards";
-import { getDownloadUrl, isR2Configured } from "@/lib/storage";
+import { getDownloadUrl } from "@/lib/storage";
 import { resolveUploadedFile } from "@/lib/storage/file-resolver";
 import { generateApplicationDossierPdf } from "@/lib/storage/application-dossier";
 
@@ -91,42 +91,38 @@ export async function GET(
       });
     }
 
-    // 5. If Cloudflare R2 is configured, generate presigned short-TTL download URL
-    if (isR2Configured()) {
-      try {
-        const downloadUrl = await getDownloadUrl(app.resumeUrl, 300);
-        if (redirectParam === "true") {
-          return NextResponse.redirect(new URL(downloadUrl, req.url).toString());
-        }
-        return NextResponse.json({
-          success: true,
-          downloadUrl,
-        });
-      } catch (err) {
-        console.warn("[Admin/Resume] R2 signed URL failed:", err);
+    // 5. Generate signed short-TTL download URL (300 seconds / 5 mins) if R2 is configured
+    try {
+      const downloadUrl = await getDownloadUrl(app.resumeUrl, 300);
+      if (redirectParam === "true") {
+        return NextResponse.redirect(new URL(downloadUrl, req.url).toString());
       }
-    }
+      return NextResponse.json({
+        success: true,
+        downloadUrl,
+      });
+    } catch {
+      // If R2 or external resolution fails and file is missing from ephemeral storage,
+      // generate a clean on-the-fly applicant dossier PDF so the admin is NEVER blocked
+      if (redirectParam === "true") {
+        const fallbackPdf = generateApplicationDossierPdf(app);
+        const safeName = (app.name || "Applicant").replace(/[^a-zA-Z0-9]/g, "_");
+        return new NextResponse(new Uint8Array(fallbackPdf), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `inline; filename="Application-Dossier-${safeName}.pdf"`,
+            "Content-Length": String(fallbackPdf.length),
+            "Cache-Control": "private, max-age=300",
+          },
+        });
+      }
 
-    // 6. If not in R2 and not on local disk (file was on ephemeral serverless /tmp),
-    // serve the clean applicant dossier PDF directly so the admin is ALWAYS able to view the applicant's details
-    if (redirectParam === "true") {
-      const fallbackPdf = generateApplicationDossierPdf(app);
-      const safeName = (app.name || "Applicant").replace(/[^a-zA-Z0-9]/g, "_");
-      return new NextResponse(new Uint8Array(fallbackPdf), {
-        status: 200,
-        headers: {
-          "Content-Type": "application/pdf",
-          "Content-Disposition": `inline; filename="Application-Dossier-${safeName}.pdf"`,
-          "Content-Length": String(fallbackPdf.length),
-          "Cache-Control": "private, max-age=300",
-        },
+      return NextResponse.json({
+        success: true,
+        downloadUrl: `/api/admin/builder-applications/${app.id}/resume?redirect=true`,
       });
     }
-
-    return NextResponse.json({
-      success: true,
-      downloadUrl: `/api/admin/builder-applications/${app.id}/resume?redirect=true`,
-    });
   } catch (error: any) {
     if (error?.status === 401 || error?.status === 403) {
       return NextResponse.json({ error: error.message }, { status: error.status });

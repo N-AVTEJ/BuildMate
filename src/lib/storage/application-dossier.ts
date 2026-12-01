@@ -32,7 +32,7 @@ export function generateApplicationDossierPdf(app: {
   const email = sanitize(app.email || "No email");
   const github = sanitize(app.githubUrl || "No GitHub profile provided");
   const message = sanitize(app.message || "No applicant statement provided.");
-  const appId = sanitize(app.id || "N/A");
+  const appId = sanitize(app.id);
 
   // Split message into readable lines (max ~70 chars)
   const words = message.split(/\s+/);
