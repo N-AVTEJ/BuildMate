@@ -16,7 +16,7 @@ import {
   shouldTrackPageView,
   type WebsiteViewsAnalytics,
 } from "@/lib/analytics/page-views";
-import { proxy } from "@/proxy";
+import { proxy, config as proxyConfig } from "@/proxy";
 import { GET as getWebsiteViewsRoute } from "@/app/api/admin/website-views/route";
 import { WebsiteViewsDashboard } from "@/components/admin/website-views-dashboard";
 import AdminDashboardPage from "@/app/admin/page";
@@ -120,12 +120,17 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
   });
 
   describe("Path normalization & tracking filter rules", () => {
-    it("normalizes query strings, hashes, repeated slashes, and trailing slashes", () => {
+    it("normalizes query strings, hashes, repeated slashes, percent-encoding, dot-segments, and trailing slashes", () => {
       expect(normalizePagePath("/")).toBe("/");
       expect(normalizePagePath("///")).toBe("/");
       expect(normalizePagePath("/start/")).toBe("/start");
       expect(normalizePagePath("dashboard")).toBe("/dashboard");
       expect(normalizePagePath("/projects/123?tab=files#section")).toBe("/projects/123");
+      expect(normalizePagePath("/projects/%61bc")).toBe("/projects/abc");
+      expect(normalizePagePath("/%61dmin/website-views")).toBe("/admin/website-views");
+      expect(normalizePagePath("/admin%2fwebsite-views")).toBe("/admin/website-views");
+      expect(normalizePagePath("/..%2fadmin")).toBe("/admin");
+      expect(normalizePagePath("/%2eenv")).toBe("/.env");
       const longPath = `/${"a".repeat(300)}`;
       expect(normalizePagePath(longPath).length).toBe(255);
     });
@@ -141,6 +146,7 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         "/dashboard",
         "/projects",
         "/projects/abc-123",
+        "/projects/%61bc",
         "/builder",
         "/notifications",
       ];
@@ -153,28 +159,40 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
       }
     });
 
-    it("excludes /admin, /api, /_next, metadata/static assets, dotfiles, non-GET, and prefetches", () => {
+    it("excludes /admin, /api, /_next, encoded bypasses, malformed encodings, static assets, dotfiles, non-GET, and prefetches", () => {
       const excludedRoutes = [
         "/admin",
         "/admin/website-views",
         "/admin/payments",
         "/ADMIN/disputes",
+        "/%61dmin",
+        "/%61dmin/website-views",
+        "/admin%2fwebsite-views",
+        "/%2561dmin",
+        "/%61dmin%3Ffoo=1",
+        "/..%2fadmin",
+        "/projects/..%2fadmin",
         "/api",
         "/api/projects",
         "/api/admin/website-views",
         "/API/health",
+        "/%61pi/health",
         "/_next",
         "/_next/static/chunks/app.js",
         "/_next/data/build-id/projects.json",
         "/favicon.ico",
         "/manifest.json",
+        "/site.webmanifest",
         "/sw.js",
         "/robots.txt",
         "/sitemap.xml",
         "/.env",
+        "/%2eenv",
         "/projects/.git/config",
         "/images/payment-qr.svg",
         "/file.png",
+        "/%ZZ",
+        "/projects/%ZZ",
       ];
 
       for (const route of excludedRoutes) {
@@ -190,6 +208,7 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
 
       const prefetchHeaderSets = [
         new Headers({ "next-router-prefetch": "1" }),
+        new Headers({ "next-router-segment-prefetch": "/_tree" }),
         new Headers({ "x-middleware-prefetch": "1" }),
         new Headers({ purpose: "prefetch" }),
         new Headers({ "sec-purpose": "prefetch;prerender" }),
@@ -257,9 +276,20 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
   });
 
   describe("Next.js 16 proxy integration", () => {
-    it("records trackable GET views via event.waitUntil and skips excluded/prefetch requests", async () => {
+    it("records trackable GET views via event.waitUntil and skips excluded/prefetch/encoded-bypass requests", async () => {
       const probePath = makeProbePath("proxy");
+      const encodedProbeNormalized = makeProbePath("encoded-abc");
+      const encodedProbeRaw = encodedProbeNormalized.replace(/abc$/, "%61bc");
       const todayUtc = formatUtcDate(new Date());
+
+      expect(proxyConfig.matcher[0]?.missing).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "header",
+            key: "next-router-segment-prefetch",
+          }),
+        ])
+      );
 
       const waitUntilPromises: Promise<unknown>[] = [];
       const mockEvent = {
@@ -282,15 +312,33 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
       proxy(req2, mockEvent);
       expect(waitUntilPromises).toHaveLength(2);
 
-      // Excluded requests must NOT queue waitUntil tracking
+      // Valid percent-encoded segment normalizes to canonical path without fragmenting keys
       proxy(
-        new NextRequest("http://localhost:3000/admin/website-views", { method: "GET" }),
+        new NextRequest(`http://localhost:3000${encodedProbeRaw}`, {
+          method: "GET",
+        }),
         mockEvent
       );
-      proxy(
-        new NextRequest("http://localhost:3000/api/admin/website-views", { method: "GET" }),
-        mockEvent
-      );
+      expect(waitUntilPromises).toHaveLength(3);
+
+      // Excluded requests (including encoded bypasses, malformed paths, assets, prefetches) must NOT queue waitUntil
+      const excludedProxyUrls = [
+        "http://localhost:3000/admin/website-views",
+        "http://localhost:3000/api/admin/website-views",
+        "http://localhost:3000/%61dmin",
+        "http://localhost:3000/%61dmin/website-views",
+        "http://localhost:3000/%61pi/health",
+        "http://localhost:3000/admin%2fwebsite-views",
+        "http://localhost:3000/%2eenv",
+        "http://localhost:3000/..%2fadmin",
+        "http://localhost:3000/%ZZ",
+        "http://localhost:3000/site.webmanifest",
+      ];
+
+      for (const url of excludedProxyUrls) {
+        proxy(new NextRequest(url, { method: "GET" }), mockEvent);
+      }
+
       proxy(
         new NextRequest(`http://localhost:3000${probePath}`, { method: "POST" }),
         mockEvent
@@ -302,8 +350,15 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         }),
         mockEvent
       );
+      proxy(
+        new NextRequest(`http://localhost:3000${probePath}`, {
+          method: "GET",
+          headers: { "next-router-segment-prefetch": "/_tree" },
+        }),
+        mockEvent
+      );
 
-      expect(waitUntilPromises).toHaveLength(2);
+      expect(waitUntilPromises).toHaveLength(3);
       await Promise.all(waitUntilPromises);
 
       const rows = await db
@@ -314,6 +369,30 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].viewDate).toBe(todayUtc);
       expect(rows[0].views).toBe(2);
+
+      const encodedRows = await db
+        .select()
+        .from(pageViewDaily)
+        .where(eq(pageViewDaily.path, encodedProbeNormalized));
+      expect(encodedRows).toHaveLength(1);
+      expect(encodedRows[0].views).toBe(1);
+
+      const bypassedRows = await db
+        .select()
+        .from(pageViewDaily)
+        .where(
+          inArray(pageViewDaily.path, [
+            "/%61dmin",
+            "/%61dmin/website-views",
+            "/%61pi/health",
+            "/admin%2fwebsite-views",
+            "/%2eenv",
+            "/.env",
+            "/%ZZ",
+            "/site.webmanifest",
+          ])
+        );
+      expect(bypassedRows).toHaveLength(0);
     });
   });
 
