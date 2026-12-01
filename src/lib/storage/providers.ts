@@ -6,6 +6,7 @@ import os from "os";
 export interface StorageResult {
   storageKey: string;
   fileUrl: string;
+  backend: "local" | "r2";
 }
 
 export interface StorageProvider {
@@ -108,6 +109,7 @@ export class LocalStorageProvider implements StorageProvider {
     return {
       storageKey,
       fileUrl,
+      backend: "local",
     };
   }
 
@@ -187,6 +189,7 @@ export class HybridStorageProvider implements StorageProvider {
         return {
           storageKey,
           fileUrl: storageKey,
+          backend: "r2",
         };
       } catch (r2Error) {
         console.warn("[StorageProvider] Cloudflare R2 upload failed, falling back to local/tmp storage:", r2Error);
