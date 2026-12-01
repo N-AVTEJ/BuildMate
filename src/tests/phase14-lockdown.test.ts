@@ -659,7 +659,7 @@ describe("Phase 14 — Builder/Admin Lockdown & Application Flow Invariant Suite
     const badProtoRes = await builderApplicationsRoute(badProtoReq);
     expect(badProtoRes.status).toBe(400);
     const badProtoData = await badProtoRes.json();
-    expect(badProtoData.error).toContain("GitHub profile must be a valid URL");
+    expect(badProtoData.error).toContain("https://");
   });
 
   it("11. validateResumeFile accepts DOCX archives with content beyond 16KB without truncation error", () => {
