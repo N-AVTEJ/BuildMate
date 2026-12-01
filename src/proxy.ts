@@ -22,6 +22,7 @@ export const config = {
         "/((?!api(?:/|$)|admin(?:/|$)|_next/static|_next/image|favicon\\.ico|sitemap\\.xml|robots\\.txt|manifest\\.json|sw\\.js).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "next-router-segment-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
         { type: "header", key: "sec-purpose", value: "prefetch" },
       ],
