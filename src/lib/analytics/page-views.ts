@@ -78,7 +78,18 @@ function normalizeAndValidatePath(rawPath: string): NormalizedPathResult {
     }
   }
 
-  const withoutQueryOrHash = decoded.split(/[?#]/)[0]?.trim() ?? "";
+  if (validEncoding) {
+    try {
+      if (decodeURIComponent(decoded) !== decoded) {
+        validEncoding = false;
+      }
+    } catch {
+      validEncoding = false;
+    }
+  }
+
+  const normalizedSlashes = decoded.replace(/\\+/g, "/");
+  const withoutQueryOrHash = normalizedSlashes.split(/[?#]/)[0]?.trim() ?? "";
   const collapsed = withoutQueryOrHash.replace(/\/+/g, "/");
 
   const resolvedSegments: string[] = [];
