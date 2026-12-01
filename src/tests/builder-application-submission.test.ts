@@ -149,7 +149,7 @@ describe("Phase 16 — Builder Application Flow & Admin Verification", () => {
         })
       );
       expect(res.status).toBe(201);
-      const { id } = await res.json();
+      const { id } = (await res.json()) as { id: string };
       createdAppIds.push(id);
 
       const [saved] = await db
