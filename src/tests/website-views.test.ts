@@ -35,7 +35,7 @@ vi.mock("next/navigation", () => ({
 
 describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
   const testRunId = `${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
-  const isolatedTestDates = ["2099-01-14", "2099-01-15"];
+  const isolatedTestDates = ["2099-01-14", "2099-01-15", "2099-01-16"];
   const createdProbePaths: string[] = [];
   const createdUserIds: string[] = [];
 
@@ -127,9 +127,13 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
       expect(normalizePagePath("dashboard")).toBe("/dashboard");
       expect(normalizePagePath("/projects/123?tab=files#section")).toBe("/projects/123");
       expect(normalizePagePath("/projects/%61bc")).toBe("/projects/abc");
+      expect(normalizePagePath("/dashboard%3Ffoo%3Dbar")).toBe("/dashboard");
       expect(normalizePagePath("/%61dmin/website-views")).toBe("/admin/website-views");
       expect(normalizePagePath("/admin%2fwebsite-views")).toBe("/admin/website-views");
+      expect(normalizePagePath("/admin%5cwebsite-views")).toBe("/admin/website-views");
+      expect(normalizePagePath("/api%5chealth")).toBe("/api/health");
       expect(normalizePagePath("/..%2fadmin")).toBe("/admin");
+      expect(normalizePagePath("/..%5cadmin")).toBe("/admin");
       expect(normalizePagePath("/%2eenv")).toBe("/.env");
       const longPath = `/${"a".repeat(300)}`;
       expect(normalizePagePath(longPath).length).toBe(255);
@@ -144,9 +148,13 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         "/contact",
         "/builder/apply",
         "/dashboard",
+        "/dashboard%3Ffoo%3Dbar",
+        "/admin-guide",
+        "/api-docs",
         "/projects",
         "/projects/abc-123",
         "/projects/%61bc",
+        "/projects/abc",
         "/builder",
         "/notifications",
       ];
@@ -168,15 +176,23 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         "/%61dmin",
         "/%61dmin/website-views",
         "/admin%2fwebsite-views",
+        "/admin%5cwebsite-views",
         "/%2561dmin",
+        "/%252561dmin",
+        "/%25252561dmin",
+        "/%25252561dmin/website-views",
+        "/%2525252561dmin",
         "/%61dmin%3Ffoo=1",
         "/..%2fadmin",
+        "/..%5cadmin",
         "/projects/..%2fadmin",
         "/api",
         "/api/projects",
         "/api/admin/website-views",
         "/API/health",
         "/%61pi/health",
+        "/%25252561pi/health",
+        "/api%5chealth",
         "/_next",
         "/_next/static/chunks/app.js",
         "/_next/data/build-id/projects.json",
@@ -188,6 +204,7 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         "/sitemap.xml",
         "/.env",
         "/%2eenv",
+        "/%2525252eenv",
         "/projects/.git/config",
         "/images/payment-qr.svg",
         "/file.png",
@@ -273,6 +290,43 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         daily: [{ date: "2099-01-15", views: 1 }],
       });
     });
+
+    it("persists valid encoded/hyphenated routes while rejecting over-encoded and backslash bypasses", async () => {
+      const jan16 = new Date("2099-01-16T12:00:00.000Z");
+
+      expect(await recordPageView("/dashboard%3Ffoo%3Dbar", jan16)).toBe(true);
+      expect(await recordPageView("/admin-guide", jan16)).toBe(true);
+      expect(await recordPageView("/api-docs", jan16)).toBe(true);
+
+      const rejectedBypassPaths = [
+        "/%25252561dmin",
+        "/%25252561dmin/website-views",
+        "/%25252561pi/health",
+        "/%2525252eenv",
+        "/%2525252561dmin",
+        "/admin%5cwebsite-views",
+        "/api%5chealth",
+        "/..%5cadmin",
+      ];
+
+      for (const path of rejectedBypassPaths) {
+        expect(
+          await recordPageView(path, jan16),
+          `Expected recordPageView(${path}) to return false`
+        ).toBe(false);
+      }
+
+      const jan16Rows = await db
+        .select()
+        .from(pageViewDaily)
+        .where(eq(pageViewDaily.viewDate, "2099-01-16"));
+
+      expect(jan16Rows.map((r) => r.path).sort()).toEqual([
+        "/admin-guide",
+        "/api-docs",
+        "/dashboard",
+      ]);
+    });
   });
 
   describe("Next.js 16 proxy integration", () => {
@@ -321,7 +375,7 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
       );
       expect(waitUntilPromises).toHaveLength(3);
 
-      // Excluded requests (including encoded bypasses, malformed paths, assets, prefetches) must NOT queue waitUntil
+      // Excluded requests (including encoded bypasses, over-encoded paths, backslash paths, malformed paths, assets, prefetches) must NOT queue waitUntil
       const excludedProxyUrls = [
         "http://localhost:3000/admin/website-views",
         "http://localhost:3000/api/admin/website-views",
@@ -331,12 +385,25 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         "http://localhost:3000/admin%2fwebsite-views",
         "http://localhost:3000/%2eenv",
         "http://localhost:3000/..%2fadmin",
+        "http://localhost:3000/%25252561dmin",
+        "http://localhost:3000/%25252561dmin/website-views",
+        "http://localhost:3000/%25252561pi/health",
+        "http://localhost:3000/%2525252eenv",
+        "http://localhost:3000/%2525252561dmin",
+        "http://localhost:3000/admin%5cwebsite-views",
+        "http://localhost:3000/api%5chealth",
+        "http://localhost:3000/..%5cadmin",
         "http://localhost:3000/%ZZ",
         "http://localhost:3000/site.webmanifest",
       ];
 
       for (const url of excludedProxyUrls) {
+        const beforeCount = waitUntilPromises.length;
         proxy(new NextRequest(url, { method: "GET" }), mockEvent);
+        expect(
+          waitUntilPromises.length,
+          `Expected proxy(${url}) not to queue waitUntil`
+        ).toBe(beforeCount);
       }
 
       proxy(
@@ -382,10 +449,19 @@ describe("Website Views Tracking & Dedicated Admin Sub-Page", () => {
         .from(pageViewDaily)
         .where(
           inArray(pageViewDaily.path, [
+            "/%25252561dmin",
+            "/%252561dmin",
+            "/%2561dmin",
             "/%61dmin",
+            "/admin",
             "/%61dmin/website-views",
+            "/admin/website-views",
             "/%61pi/health",
+            "/api/health",
             "/admin%2fwebsite-views",
+            "/admin\\website-views",
+            "/api\\health",
+            "/..%5cadmin",
             "/%2eenv",
             "/.env",
             "/%ZZ",
