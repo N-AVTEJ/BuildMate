@@ -10,8 +10,10 @@ const EXCLUDED_METADATA_PATHS = new Set([
   "/sitemap.xml",
 ]);
 
-const STATIC_EXTENSION_REGEX = /\.[a-z0-9]{1,10}$/i;
+const STATIC_EXTENSION_REGEX = /\.[a-z0-9]{1,16}$/i;
 const HIDDEN_SEGMENT_REGEX = /(?:^|\/)\.[^/]+/;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
+const MAX_DECODE_PASSES = 3;
 
 export interface ShouldTrackPageViewInput {
   method: string;
@@ -48,35 +50,81 @@ export interface GetWebsiteViewsAnalyticsOptions {
   now?: Date;
 }
 
+interface NormalizedPathResult {
+  normalized: string;
+  unclamped: string;
+  validEncoding: boolean;
+}
+
+/**
+ * Safely decodes percent-encoding (bounded iterative pass), strips query/hash,
+ * resolves "." and ".." dot-segments, normalizes slashes, and returns both
+ * unclamped and 255-char clamped paths along with encoding validity.
+ */
+function normalizeAndValidatePath(rawPath: string): NormalizedPathResult {
+  let decoded = rawPath.split(/[?#]/)[0]?.trim() ?? "";
+  let validEncoding = true;
+
+  for (let pass = 0; pass < MAX_DECODE_PASSES; pass += 1) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) {
+        break;
+      }
+      decoded = next;
+    } catch {
+      validEncoding = false;
+      break;
+    }
+  }
+
+  const withoutQueryOrHash = decoded.split(/[?#]/)[0]?.trim() ?? "";
+  const collapsed = withoutQueryOrHash.replace(/\/+/g, "/");
+
+  const resolvedSegments: string[] = [];
+  for (const segment of collapsed.split("/")) {
+    if (!segment || segment === ".") {
+      continue;
+    }
+    if (segment === "..") {
+      resolvedSegments.pop();
+      continue;
+    }
+    resolvedSegments.push(segment);
+  }
+
+  const unclamped = `/${resolvedSegments.join("/")}`;
+  let normalized = unclamped;
+  if (normalized.length > 255) {
+    normalized = normalized.slice(0, 255);
+    if (normalized.length > 1 && normalized.endsWith("/")) {
+      normalized = normalized.slice(0, -1);
+    }
+  }
+
+  return {
+    normalized: normalized || "/",
+    unclamped: unclamped || "/",
+    validEncoding,
+  };
+}
+
 /**
  * Normalizes a URL path for consistent analytics aggregation:
  * - Strips query strings and hash fragments
+ * - Safely decodes percent-encoded characters and resolves dot-segments
  * - Collapses repeated slashes
  * - Ensures leading slash and strips trailing slash (except root "/")
  * - Clamps to 255 characters to match page_view_daily.path varchar(255)
  */
 export function normalizePagePath(rawPath: string): string {
-  const withoutQueryOrHash = rawPath.split(/[?#]/)[0]?.trim() ?? "";
-  let collapsed = withoutQueryOrHash.replace(/\/+/g, "/");
-  if (!collapsed.startsWith("/")) {
-    collapsed = `/${collapsed}`;
-  }
-  if (collapsed.length > 1 && collapsed.endsWith("/")) {
-    collapsed = collapsed.slice(0, -1);
-  }
-  if (collapsed.length > 255) {
-    collapsed = collapsed.slice(0, 255);
-    if (collapsed.length > 1 && collapsed.endsWith("/")) {
-      collapsed = collapsed.slice(0, -1);
-    }
-  }
-  return collapsed || "/";
+  return normalizeAndValidatePath(rawPath).normalized;
 }
 
 /**
  * Determines whether a request represents a trackable public/portal page view.
  * Allows GET requests on public & user-facing portal pages while strictly excluding
- * /admin, /api, /_next, metadata/static assets, dotfiles, and prefetch requests.
+ * malformed encodings, /admin, /api, /_next, metadata/static assets, dotfiles, and prefetch requests.
  */
 export function shouldTrackPageView({
   method,
@@ -87,8 +135,12 @@ export function shouldTrackPageView({
     return false;
   }
 
-  const normalized = normalizePagePath(pathname);
-  const lower = normalized.toLowerCase();
+  const { unclamped, validEncoding } = normalizeAndValidatePath(pathname);
+  if (!validEncoding || CONTROL_CHAR_REGEX.test(unclamped)) {
+    return false;
+  }
+
+  const lower = unclamped.toLowerCase();
 
   if (lower === "/admin" || lower.startsWith("/admin/")) {
     return false;
@@ -105,12 +157,15 @@ export function shouldTrackPageView({
   if (HIDDEN_SEGMENT_REGEX.test(lower)) {
     return false;
   }
-  if (STATIC_EXTENSION_REGEX.test(normalized)) {
+  if (STATIC_EXTENSION_REGEX.test(unclamped)) {
     return false;
   }
 
   if (headers) {
     if (headers.get("next-router-prefetch")) {
+      return false;
+    }
+    if (headers.get("next-router-segment-prefetch")) {
       return false;
     }
     if (headers.get("x-middleware-prefetch")) {
