@@ -111,11 +111,19 @@ export async function GET(req: Request) {
       contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     }
 
+    const dispositionParam = url.searchParams.get("disposition")?.toLowerCase();
+    const downloadParam = url.searchParams.get("download")?.toLowerCase();
+    const wantsAttachment =
+      dispositionParam === "attachment" || downloadParam === "true" || downloadParam === "1";
+    const disposition = wantsAttachment ? "attachment" : "inline";
+    const safeFilename = safeKey.replace(/["\r\n]/g, "_");
+
     return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Content-Disposition": `inline; filename="${safeKey}"`,
+        "Content-Disposition": `${disposition}; filename="${safeFilename}"`,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=300",
       },
     });
