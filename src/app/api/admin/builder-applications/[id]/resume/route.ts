@@ -311,9 +311,13 @@ export async function GET(
       { error: "Resume file is unavailable or missing from storage.", unavailable: true },
       { status: 404 }
     );
-  } catch (error: any) {
-    if (error?.status === 401 || error?.status === 403) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+  } catch (error: unknown) {
+    const authErr = error as { status?: number; message?: string };
+    if (authErr?.status === 401 || authErr?.status === 403) {
+      return NextResponse.json(
+        { error: authErr.message || "Unauthorized." },
+        { status: authErr.status }
+      );
     }
     console.error("[Admin/BuilderApplications/Resume] Unexpected error:", error);
     return NextResponse.json({ error: "Failed to retrieve resume." }, { status: 500 });
