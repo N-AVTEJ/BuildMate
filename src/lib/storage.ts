@@ -364,7 +364,7 @@ export async function uploadBufferToStorage(
   filename: string,
   contentType: string,
   prefix: string = "uploads"
-): Promise<{ storageKey: string; fileUrl: string }> {
+): Promise<{ storageKey: string; fileUrl: string; backend: "local" | "r2" }> {
   const config = getR2Config();
   const extMatch = filename.match(/\.([a-zA-Z0-9]+)$/);
   const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : "";
@@ -385,6 +385,7 @@ export async function uploadBufferToStorage(
       return {
         storageKey,
         fileUrl: storageKey,
+        backend: "r2",
       };
     } catch (r2Error) {
       console.warn("[Storage] Cloudflare R2 direct upload failed, attempting local fallback:", r2Error);
@@ -395,12 +396,7 @@ export async function uploadBufferToStorage(
   // Fallback to local storage provider
   const uploadResult = await storageProvider.upload(buffer, filename, contentType);
   registerMockFile(uploadResult.storageKey, buffer.length, contentType);
-  registerMockFile(storageKey, buffer.length, contentType);
-
-  return {
-    storageKey: uploadResult.storageKey,
-    fileUrl: uploadResult.fileUrl,
-  };
+  return uploadResult;
 }
 
 function isS3NotFoundError(error: unknown): boolean {
