@@ -46,12 +46,13 @@ async function main(): Promise<void> {
 
       if (rawReference.startsWith("data:")) {
         const match = rawReference.match(/^data:[^;,]+;base64,([\s\S]+)$/);
-        if (!match || !/^[A-Za-z0-9+/]*={0,2}$/.test(match[1])) {
+        const payload = match?.[1].replace(/\s+/g, "") ?? "";
+        if (!payload || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) {
           results.push({ applicationId: row.id, outcome: "invalid-database-payload" });
           continue;
         }
 
-        const buffer = Buffer.from(match[1], "base64");
+        const buffer = Buffer.from(payload, "base64");
         results.push({
           applicationId: row.id,
           outcome: buffer.length > 0 ? "database-embedded" : "invalid-database-payload",
