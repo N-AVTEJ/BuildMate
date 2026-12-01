@@ -647,6 +647,24 @@ export const notificationPrefs = pgTable(
   ]
 );
 
+// 23. page_view_daily (Website analytics: daily per-path page view counters)
+export const pageViewDaily = pgTable(
+  "page_view_daily",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    path: varchar("path", { length: 255 }).notNull(),
+    viewDate: date("view_date", { mode: "string" }).notNull(),
+    views: integer("views").default(1).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("page_view_daily_path_view_date_unique").on(table.path, table.viewDate),
+    index("page_view_daily_view_date_idx").on(table.viewDate),
+    index("page_view_daily_path_idx").on(table.path),
+  ]
+);
+
 // ==========================================
 // DRIZZLE RELATIONS
 // ==========================================
