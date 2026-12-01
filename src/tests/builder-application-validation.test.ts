@@ -1,4 +1,7 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { BuilderApplicationsTable } from "@/components/admin/builder-applications-table";
 import { validateBuilderGitHubProfile } from "@/lib/builder-application-validation";
 
 describe("Builder application GitHub profile validation", () => {
@@ -20,5 +23,30 @@ describe("Builder application GitHub profile validation", () => {
     ["userinfo", "https://octocat@github.com/octocat"],
   ])("rejects %s", (_description, input) => {
     expect(validateBuilderGitHubProfile(input).valid).toBe(false);
+  });
+
+  it("shows a validated GitHub profile before resume actions in the admin table", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(BuilderApplicationsTable, {
+        initialApplications: [
+          {
+            id: "application-1",
+            name: "Applicant",
+            email: "applicant@example.com",
+            githubUrl: "https://github.com/octocat",
+            message: null,
+            status: "PENDING" as const,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            hasResume: true,
+            resumeFormat: "pdf" as const,
+            resumeUrl: "resumes/applicant.pdf",
+          },
+        ],
+      })
+    );
+
+    expect(html.indexOf("★ GitHub Profile")).toBeLessThan(html.indexOf(">View</span>"));
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 });
