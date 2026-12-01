@@ -4,7 +4,8 @@ import { db } from "@/db";
 import { builderApplications, notifications, userRoles } from "@/db/schema";
 import { getClientIp, rateLimit } from "@/lib/auth/rate-limit";
 import { validateResumeFile } from "@/lib/storage/resume-validation";
-import { uploadBufferToStorage, isR2Configured } from "@/lib/storage";
+import { uploadBufferToStorage } from "@/lib/storage";
+import { validateBuilderGitHubProfile } from "@/lib/builder-application-validation";
 import { sendEmailFireAndForget } from "@/lib/email/resend";
 import { captureServerError } from "@/lib/observability/error-logger";
 
@@ -28,6 +29,11 @@ export async function POST(req: Request) {
     let githubUrl: string | null = null;
     let message: string | null = null;
     let resumeUrl = "";
+    let resumeUpload: {
+      buffer: Buffer;
+      filename: string;
+      contentType: string;
+    } | null = null;
 
     const contentType = req.headers.get("content-type") || "";
 
@@ -65,20 +71,11 @@ export async function POST(req: Request) {
         );
       }
 
-      // Upload file via resilient storage provider (Cloudflare R2 or local/tmp fallback)
-      const uploadResult = await uploadBufferToStorage(
+      resumeUpload = {
         buffer,
-        validation.sanitizedFilename,
-        validation.detectedMime,
-        "resumes"
-      );
-
-      // If R2 is not configured, preserve base64 data URI in DB so files are never lost on serverless restarts
-      if (!isR2Configured()) {
-        resumeUrl = `data:${validation.detectedMime};base64,${buffer.toString("base64")}`;
-      } else {
-        resumeUrl = uploadResult.storageKey || uploadResult.fileUrl;
-      }
+        filename: validation.sanitizedFilename,
+        contentType: validation.detectedMime,
+      };
     } else {
       // JSON payload support
       const body = await req.json().catch(() => null);
@@ -132,20 +129,54 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "A valid email address is required." }, { status: 400 });
     }
 
-    if (githubUrl) {
-      if (githubUrl.length > 500) {
-        return NextResponse.json({ error: "GitHub link must not exceed 500 characters." }, { status: 400 });
-      }
-      if (!githubUrl.startsWith("http://") && !githubUrl.startsWith("https://")) {
+    const githubValidation = validateBuilderGitHubProfile(githubUrl);
+    if (!githubValidation.valid || !githubValidation.normalizedUrl) {
+      return NextResponse.json(
+        { error: githubValidation.error || "A valid GitHub profile URL is required." },
+        { status: 400 }
+      );
+    }
+    githubUrl = githubValidation.normalizedUrl;
+
+    if (message && message.length > 1000) {
+      return NextResponse.json({ error: "Message must not exceed 1000 characters." }, { status: 400 });
+    }
+
+    if (resumeUpload) {
+      try {
+        const uploadResult = await uploadBufferToStorage(
+          resumeUpload.buffer,
+          resumeUpload.filename,
+          resumeUpload.contentType,
+          "resumes"
+        );
+        if (!uploadResult.storageKey.trim() || !uploadResult.fileUrl.trim()) {
+          throw new Error("Resume storage returned no file reference.");
+        }
+
+        resumeUrl =
+          uploadResult.backend === "r2"
+            ? uploadResult.storageKey
+            : `data:${resumeUpload.contentType};base64,${resumeUpload.buffer.toString("base64")}`;
+      } catch (uploadError: unknown) {
+        captureServerError(uploadError, {
+          path: "/api/builder-applications",
+          method: "POST",
+          metadata: { stage: "resume-upload" },
+        });
+        console.error("[BuilderApplications] Resume upload failed:", uploadError);
         return NextResponse.json(
-          { error: "GitHub profile must be a valid URL starting with http:// or https://" },
-          { status: 400 }
+          { error: "Resume upload failed. Please retry your application." },
+          { status: 503 }
         );
       }
     }
 
-    if (message && message.length > 1000) {
-      return NextResponse.json({ error: "Message must not exceed 1000 characters." }, { status: 400 });
+    if (!resumeUrl.trim()) {
+      return NextResponse.json(
+        { error: "A resume file or storage reference is required." },
+        { status: 400 }
+      );
     }
 
     // 3. Database Insertion
@@ -165,7 +196,12 @@ export async function POST(req: Request) {
       .returning({
         id: builderApplications.id,
         createdAt: builderApplications.createdAt,
+        resumeUrl: builderApplications.resumeUrl,
       });
+
+    if (!application?.resumeUrl?.trim()) {
+      throw new Error("Builder application was created without a resume reference.");
+    }
 
     // 4. Notify Administrators via In-App Notification (best-effort, non-blocking)
     try {
