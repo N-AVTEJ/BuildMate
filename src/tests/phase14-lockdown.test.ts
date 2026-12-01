@@ -557,13 +557,13 @@ describe("Phase 14 — Builder/Admin Lockdown & Application Flow Invariant Suite
     expect(noneUser).toBeUndefined();
   });
 
-  it("9. Admin can fetch signed short-TTL download URL for applicant resume", async () => {
+  it("9. Admin can fetch resume URLs for existing files and receives 404 JSON for missing files", async () => {
     const [appWithResume] = await db
       .insert(builderApplications)
       .values({
         name: "Resume Candidate",
         email: `resume_candidate_${testRunId}@example.com`,
-        resumeUrl: "proofs/mock-resume-key.pdf",
+        resumeUrl: "02597375-a926-40c3-8ab2-420911077a20.pdf",
         status: "PENDING",
       })
       .returning();
@@ -578,8 +578,37 @@ describe("Phase 14 — Builder/Admin Lockdown & Application Flow Invariant Suite
     expect(resumeRes.status).toBe(200);
     const data = await resumeRes.json();
     expect(data.success).toBe(true);
+    expect(data.available).toBe(true);
+    expect(data.viewUrl).toBeDefined();
     expect(data.downloadUrl).toBeDefined();
     expect(typeof data.downloadUrl).toBe("string");
+
+    // Verify missing backing file returns explicit 404 JSON, never a fallback dossier PDF
+    const [appWithMissingResume] = await db
+      .insert(builderApplications)
+      .values({
+        name: "Missing Resume Candidate",
+        email: `missing_resume_candidate_${testRunId}@example.com`,
+        resumeUrl: "proofs/mock-resume-key.pdf",
+        status: "PENDING",
+      })
+      .returning();
+    createdAppIds.push(appWithMissingResume.id);
+
+    const missingReq = new Request(
+      `http://localhost:3000/api/admin/builder-applications/${appWithMissingResume.id}/resume?redirect=true`
+    );
+    const missingRes = await testRequestContext.run(
+      { token: adminSessionToken },
+      async () =>
+        await adminGetResumeRoute(missingReq, { params: Promise.resolve({ id: appWithMissingResume.id }) })
+    );
+
+    expect(missingRes.status).toBe(404);
+    expect(missingRes.headers.get("content-type")).toContain("application/json");
+    const missingBody = await missingRes.text();
+    expect(missingBody).not.toContain("ADMINISTRATOR NOTICE");
+    expect(missingBody).not.toContain("%PDF-");
   });
 
   it("10. POST /api/builder-applications JSON payload validation rejects invalid extensions and protocols", async () => {
