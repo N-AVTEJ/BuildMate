@@ -1,16 +1,37 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface BuilderApplicationItem {
   id: string;
   name: string;
   email: string;
-  resumeUrl: string;
+  hasResume?: boolean;
+  resumeFormat?: "pdf" | "docx" | "unknown" | null;
+  resumeUrl?: string;
   githubUrl: string | null;
   message: string | null;
   status: "PENDING" | "APPROVED" | "REJECTED";
   createdAt: string;
+}
+
+interface ResumeMetadata {
+  available: boolean;
+  viewUrl: string;
+  downloadUrl: string;
+  filename: string;
+  contentType: string;
+}
+
+interface PreviewModalState {
+  appId: string;
+  applicantName: string;
+  filename: string;
+  kind: "pdf" | "docx" | "external";
+  previewUrl: string;
+  openTabUrl: string;
+  downloadUrl: string;
+  isObjectUrl: boolean;
 }
 
 export function BuilderApplicationsTable({
@@ -21,12 +42,196 @@ export function BuilderApplicationsTable({
   const [applications, setApplications] = useState<BuilderApplicationItem[]>(initialApplications);
   const [filter, setFilter] = useState<"ALL" | "PENDING" | "APPROVED" | "REJECTED">("PENDING");
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [resumeLoading, setResumeLoading] = useState<{ id: string; action: "view" | "download" } | null>(null);
+  const [resumeUnavailable, setResumeUnavailable] = useState<Record<string, string>>({});
+  const [previewModal, setPreviewModal] = useState<PreviewModalState | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ id: string; text: string; type: "success" | "error" } | null>(null);
+
+  const previewObjectUrl = previewModal?.isObjectUrl ? previewModal.previewUrl : null;
+
+  useEffect(() => {
+    return () => {
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+      }
+    };
+  }, [previewObjectUrl]);
+
+  useEffect(() => {
+    if (!previewModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPreviewModal(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [previewModal]);
 
   const filteredApps = applications.filter((app) => {
     if (filter === "ALL") return true;
     return app.status === filter;
   });
+
+  const triggerBrowserDownload = (href: string, filename: string, external = false) => {
+    const link = document.createElement("a");
+    link.href = href;
+    if (external) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const fetchResumeMetadata = async (appId: string): Promise<ResumeMetadata | null> => {
+    const res = await fetch(`/api/admin/builder-applications/${appId}/resume`, {
+      credentials: "same-origin",
+    });
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok || !data?.available || !data?.viewUrl || !data?.downloadUrl) {
+      const msg =
+        typeof data?.error === "string" && data.error
+          ? data.error
+          : `Resume unavailable (HTTP ${res.status}).`;
+      setResumeUnavailable((prev) => ({ ...prev, [appId]: msg }));
+      setStatusMessage({ id: appId, text: msg, type: "error" });
+      return null;
+    }
+
+    return data as ResumeMetadata;
+  };
+
+  const handleDownloadResume = async (app: BuilderApplicationItem) => {
+    if (resumeLoading !== null) return;
+    setResumeLoading({ id: app.id, action: "download" });
+    setStatusMessage(null);
+
+    try {
+      const meta = await fetchResumeMetadata(app.id);
+      if (!meta) return;
+
+      if (meta.downloadUrl.startsWith("/")) {
+        const fileRes = await fetch(meta.downloadUrl, { credentials: "same-origin" });
+        if (!fileRes.ok) {
+          const errData = await fileRes.json().catch(() => ({}));
+          const msg =
+            typeof errData?.error === "string" && errData.error
+              ? errData.error
+              : `Resume download failed (HTTP ${fileRes.status}).`;
+          setResumeUnavailable((prev) => ({ ...prev, [app.id]: msg }));
+          setStatusMessage({ id: app.id, text: msg, type: "error" });
+          return;
+        }
+
+        const blob = await fileRes.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        triggerBrowserDownload(objectUrl, meta.filename || "resume");
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } else {
+        triggerBrowserDownload(meta.downloadUrl, meta.filename || "resume", true);
+      }
+    } catch (err: any) {
+      setStatusMessage({
+        id: app.id,
+        text: err?.message || "Failed to download resume.",
+        type: "error",
+      });
+    } finally {
+      setResumeLoading(null);
+    }
+  };
+
+  const handleViewResume = async (app: BuilderApplicationItem) => {
+    if (resumeLoading !== null) return;
+    setResumeLoading({ id: app.id, action: "view" });
+    setStatusMessage(null);
+
+    try {
+      const meta = await fetchResumeMetadata(app.id);
+      if (!meta) return;
+
+      const lowerContentType = meta.contentType?.toLowerCase() || "";
+      const lowerFilename = meta.filename?.toLowerCase() || "";
+      const isDocx =
+        lowerContentType.includes("wordprocessingml") ||
+        lowerContentType.includes("msword") ||
+        lowerFilename.endsWith(".docx");
+
+      if (isDocx) {
+        setPreviewModal({
+          appId: app.id,
+          applicantName: app.name,
+          filename: meta.filename || "resume.docx",
+          kind: "docx",
+          previewUrl: "",
+          openTabUrl: meta.viewUrl,
+          downloadUrl: meta.downloadUrl,
+          isObjectUrl: false,
+        });
+        return;
+      }
+
+      if (meta.viewUrl.startsWith("/")) {
+        const fileRes = await fetch(meta.viewUrl, { credentials: "same-origin" });
+        if (!fileRes.ok) {
+          const errData = await fileRes.json().catch(() => ({}));
+          const msg =
+            typeof errData?.error === "string" && errData.error
+              ? errData.error
+              : `Resume preview failed (HTTP ${fileRes.status}).`;
+          setResumeUnavailable((prev) => ({ ...prev, [app.id]: msg }));
+          setStatusMessage({ id: app.id, text: msg, type: "error" });
+          return;
+        }
+
+        const respType = fileRes.headers.get("content-type")?.toLowerCase() || "";
+        if (!respType.includes("application/pdf")) {
+          setStatusMessage({
+            id: app.id,
+            text: "Inline preview is only supported for PDF files. Please use Download.",
+            type: "error",
+          });
+          return;
+        }
+
+        const blob = await fileRes.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        setPreviewModal({
+          appId: app.id,
+          applicantName: app.name,
+          filename: meta.filename || "resume.pdf",
+          kind: "pdf",
+          previewUrl: objectUrl,
+          openTabUrl: meta.viewUrl,
+          downloadUrl: meta.downloadUrl,
+          isObjectUrl: true,
+        });
+      } else {
+        setPreviewModal({
+          appId: app.id,
+          applicantName: app.name,
+          filename: meta.filename || "resume",
+          kind: "external",
+          previewUrl: meta.viewUrl,
+          openTabUrl: meta.viewUrl,
+          downloadUrl: meta.downloadUrl,
+          isObjectUrl: false,
+        });
+      }
+    } catch (err: any) {
+      setStatusMessage({
+        id: app.id,
+        text: err?.message || "Failed to open resume preview.",
+        type: "error",
+      });
+    } finally {
+      setResumeLoading(null);
+    }
+  };
 
   const handleAction = async (id: string, action: "APPROVE" | "REJECT" | "RESEND_SETUP") => {
     if (loadingId !== null) return;
@@ -177,18 +382,60 @@ export function BuilderApplicationsTable({
                     </td>
 
                     {/* Resume & GitHub */}
-                    <td className="px-6 py-4 whitespace-nowrap border-r-2 border-black/10 space-y-1.5">
-                      <div>
-                        <a
-                          href={`/api/admin/builder-applications/${app.id}/resume?redirect=true`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="neo-btn inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold text-black bg-[#ffe17c] hover:bg-black hover:text-[#ffe17c] border border-black rounded-lg transition"
-                        >
-                          <span>📄</span>
-                          <span>Download Resume</span>
-                        </a>
-                      </div>
+                    <td className="px-6 py-4 border-r-2 border-black/10 space-y-1.5">
+                      {(() => {
+                        const hasResume = app.hasResume ?? Boolean(app.resumeUrl?.trim());
+                        const unavailableReason = resumeUnavailable[app.id];
+                        const isRowBusy = resumeLoading?.id === app.id;
+                        const isAnyBusy = resumeLoading !== null;
+
+                        if (!hasResume || unavailableReason) {
+                          return (
+                            <div className="space-y-1 max-w-[220px]">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-heading font-black uppercase tracking-wider bg-rose-100 text-rose-950 border-2 border-black rounded-lg">
+                                <span>⚠</span>
+                                <span>Resume Unavailable</span>
+                              </span>
+                              <p className="text-[11px] font-semibold text-rose-900 leading-snug whitespace-normal">
+                                {unavailableReason || "No resume file attached to this application."}
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isAnyBusy}
+                              onClick={() => handleViewResume(app)}
+                              className="neo-btn inline-flex items-center gap-1 px-2.5 py-1 text-xs font-heading font-black uppercase tracking-wider bg-[#ffe17c] hover:bg-black hover:text-[#ffe17c] text-black border border-black rounded-lg transition disabled:opacity-50"
+                            >
+                              <span>{app.resumeFormat === "docx" ? "📄" : "👁"}</span>
+                              <span>
+                                {isRowBusy && resumeLoading?.action === "view"
+                                  ? "Opening..."
+                                  : app.resumeFormat === "docx"
+                                  ? "Info"
+                                  : "View"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isAnyBusy}
+                              onClick={() => handleDownloadResume(app)}
+                              className="neo-btn inline-flex items-center gap-1 px-2.5 py-1 text-xs font-heading font-black uppercase tracking-wider bg-white hover:bg-[#b7c6c2] text-black border border-black rounded-lg transition disabled:opacity-50"
+                            >
+                              <span>⬇</span>
+                              <span>
+                                {isRowBusy && resumeLoading?.action === "download"
+                                  ? "Downloading..."
+                                  : "Download"}
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {app.githubUrl && (
                         <div>
                           <a
@@ -286,6 +533,100 @@ export function BuilderApplicationsTable({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Neo-Brutalist Resume Preview Modal */}
+      {previewModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resume-preview-title"
+          onClick={() => setPreviewModal(null)}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="bg-[#fffdf0] border-2 border-black rounded-2xl neo-shadow-lg w-full max-w-4xl overflow-hidden"
+          >
+            <div className="bg-black text-[#ffe17c] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <h2
+                id="resume-preview-title"
+                className="font-heading font-black text-sm sm:text-base tracking-tight truncate"
+              >
+                {previewModal.applicantName} — {previewModal.filename}
+              </h2>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={resumeLoading !== null}
+                  onClick={() => {
+                    const targetApp = applications.find((a) => a.id === previewModal.appId);
+                    if (targetApp) {
+                      void handleDownloadResume(targetApp);
+                    }
+                  }}
+                  className="neo-btn px-3 py-1 bg-[#ffe17c] hover:bg-white text-black text-xs font-heading font-black uppercase tracking-wider rounded-lg border-2 border-black disabled:opacity-50"
+                >
+                  ⬇ Download
+                </button>
+                {previewModal.kind !== "docx" && (
+                  <a
+                    href={previewModal.openTabUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="neo-btn px-3 py-1 bg-white hover:bg-[#b7c6c2] text-black text-xs font-heading font-black uppercase tracking-wider rounded-lg border-2 border-black"
+                  >
+                    Open in New Tab
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewModal(null)}
+                  aria-label="Close resume preview"
+                  className="neo-btn px-3 py-1 bg-rose-200 hover:bg-rose-300 text-rose-950 text-xs font-heading font-black uppercase tracking-wider rounded-lg border-2 border-black"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-6 bg-white">
+              {previewModal.kind === "docx" ? (
+                <div className="bg-[#ffe17c]/30 border-2 border-black rounded-xl p-8 text-center space-y-4">
+                  <div className="text-4xl">📝</div>
+                  <h3 className="font-heading font-black text-lg text-black">
+                    Word Document (.docx) Preview Unavailable
+                  </h3>
+                  <p className="text-sm font-medium text-black/80 max-w-md mx-auto leading-relaxed">
+                    Browsers cannot render <span className="font-mono font-bold">.docx</span> files inline.
+                    Download the file to inspect it in Microsoft Word, LibreOffice, or Google Docs.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={resumeLoading !== null}
+                    onClick={() => {
+                      const targetApp = applications.find((a) => a.id === previewModal.appId);
+                      if (targetApp) {
+                        void handleDownloadResume(targetApp);
+                      }
+                    }}
+                    className="neo-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#ffe17c] hover:bg-black hover:text-[#ffe17c] text-black text-xs font-heading font-black uppercase tracking-wider rounded-xl border-2 border-black disabled:opacity-50"
+                  >
+                    <span>⬇</span>
+                    <span>Download {previewModal.filename}</span>
+                  </button>
+                </div>
+              ) : (
+                <iframe
+                  src={previewModal.previewUrl}
+                  title={`Resume preview for ${previewModal.applicantName}`}
+                  className="w-full h-[75vh] border-2 border-black rounded-xl bg-white"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}
